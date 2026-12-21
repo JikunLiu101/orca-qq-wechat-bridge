@@ -21,6 +21,8 @@ const messages: Record<string, string> = {
 let snapshot: Snapshot | undefined
 let busy = false
 let confirming: Channel | undefined
+const activeToasts = new Map<string, string>()
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const appId = input('#app-id')
 const appSecret = input('#app-secret')
 const code = input('#code')
@@ -39,6 +41,50 @@ function showError(message = '') {
   const error = get('#error')
   error.textContent = message
   error.hidden = !message
+  syncToast('error', message, 'error')
+}
+
+function syncToast(key: string, message: string, kind = 'info') {
+  const previous = activeToasts.get(key)
+  if (!message) {
+    activeToasts.delete(key)
+    const timer = toastTimers.get(key)
+    if (timer) clearTimeout(timer)
+    toastTimers.delete(key)
+    get(`#toast-${key}`).remove()
+    return
+  }
+  activeToasts.set(key, message)
+  if (previous === message) return
+  const region = get('#toast-region')
+  let toast = get<HTMLDivElement>(`#toast-${key}`, region)
+  if (!toast) {
+    toast = document.createElement('div')
+    toast.id = `toast-${key}`
+    toast.className = 'toast'
+    toast.setAttribute('role', kind === 'error' ? 'alert' : 'status')
+    const text = document.createElement('span')
+    const close = document.createElement('button')
+    close.type = 'button'
+    close.setAttribute('aria-label', '关闭提示')
+    close.textContent = '×'
+    close.onclick = () => {
+      const timer = toastTimers.get(key)
+      if (timer) clearTimeout(timer)
+      toastTimers.delete(key)
+      toast.remove()
+    }
+    toast.append(text, close)
+    region.append(toast)
+  }
+  toast.dataset.kind = kind
+  toast.querySelector('span')!.textContent = message
+  const timer = toastTimers.get(key)
+  if (timer) clearTimeout(timer)
+  if (kind !== 'error') toastTimers.set(key, setTimeout(() => {
+    toast.remove()
+    toastTimers.delete(key)
+  }, 5000))
 }
 
 async function action(name: string, channel?: Channel, data?: Record<string, string | boolean>) {
@@ -150,7 +196,8 @@ const qqCancel = button('#qq-cancel')
 
 function renderQr(image: HTMLImageElement, status: HTMLElement, qr: Snapshot['qr']) {
   status.textContent = qr.status
-  status.hidden = !qr.status
+  status.hidden = true
+  syncToast(status.id, qr.status, 'info')
   if (qr.png) {
     const src = `data:image/png;base64,${qr.png}`
     if (image.getAttribute('src') !== src) image.src = src
@@ -172,9 +219,20 @@ function render() {
   button('#refresh').disabled = busy
   get('#keyring-warning').hidden = hasKeyring
   get('#linux-credential-warning').hidden = protection !== 'linux-local-file' && !snapshot.fallbackSaved
-  get('#keyring-unlock').hidden = !Object.values(states).some(state => state.lastError?.code === 'saved_credential_unlock_required')
-  get('#credential-missing').hidden = !Object.values(states).some(state => state.lastError?.code === 'saved_credential_missing')
+  const unlockRequired = Object.values(states).some(state => state.lastError?.code === 'saved_credential_unlock_required')
+  const credentialMissing = Object.values(states).some(state => state.lastError?.code === 'saved_credential_missing')
+  get('#keyring-unlock').hidden = !unlockRequired
+  get('#credential-missing').hidden = !credentialMissing
   get('#cli-warning').hidden = !snapshot.cliInstallFailed
+  for (const [id, visible] of [
+    ['keyring-warning', !hasKeyring],
+    ['linux-credential-warning', protection === 'linux-local-file' || snapshot.fallbackSaved],
+    ['keyring-unlock', unlockRequired], ['credential-missing', credentialMissing],
+    ['cli-warning', snapshot.cliInstallFailed]
+  ] as const) {
+    const element = get(`#${id}`)
+    syncToast(id, visible ? element.textContent ?? '' : '', id === 'linux-credential-warning' ? 'info' : 'warning')
+  }
   for (const renderChannel of renderChannels) renderChannel(snapshot)
 
   const expired = states.weixin.connection === 'expired'

@@ -108,7 +108,10 @@
       color: var(--text);
       font-size: 11px;
     }
-    select { text-overflow: ellipsis; }
+    select { text-overflow: ellipsis; line-height: 1.2; vertical-align: middle; }
+    @supports (appearance: base-select) {
+      select { display: flex; align-items: center; }
+    }
     select option { color: var(--text); background: var(--surface); }
     @supports (appearance: base-select) {
       select, select::picker(select) { appearance: base-select; }
@@ -156,8 +159,21 @@
       accent-color: var(--text);
     }
     #qq-sandbox-label { margin-inline-start: auto; }
-    #loading, #error, #retry { margin: 10px 12px 0; }
-    #error { color: var(--orca-destructive, var(--text)); }
+    #loading, #retry { margin: 10px 12px 0; }
+    #toast-region {
+      position: fixed; z-index: 1000; inset: auto 12px 12px auto;
+      display: grid; gap: 8px; width: min(360px, calc(100vw - 24px));
+      pointer-events: none;
+    }
+    .toast {
+      display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+      border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+      color: var(--text); box-shadow: 0 5px 20px color-mix(in srgb, var(--text) 18%, transparent);
+      pointer-events: auto; overflow-wrap: anywhere;
+    }
+    .toast[data-kind="error"] { border-color: var(--orca-destructive, var(--line)); }
+    .toast span { flex: 1; }
+    .toast button { min-height: 20px; padding: 0 3px; border: 0; }
     .notice, .qr {
       padding: 7px;
       border: 1px solid var(--line);
@@ -237,6 +253,7 @@
   </style>
 </head>
 <body>
+  <div id="toast-region" aria-live="polite" aria-atomic="false"></div>
   <p id="loading" role="status">正在读取桥接状态…</p>
   <p id="error" role="alert" hidden></p>
   <button id="retry" hidden>重试</button>

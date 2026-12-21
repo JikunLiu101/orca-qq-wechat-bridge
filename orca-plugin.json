@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "qq-wechat-bridge",
   "name": "QQ & WeChat Bridge",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Connect Weixin iLink and QQ Bot to local Orca bots.",
   "cover": {
     "path": "docs/images/cover-dark.jpg",
@@ -19,10 +19,34 @@
   "main": "src/worker.ts",
   "contributes": {
     "settings": [
-      { "key": "weixinAutoConnect", "title": "启动时自动连接微信", "description": "启动 Orca 时恢复已绑定微信的连接", "type": "boolean", "default": false },
-      { "key": "qqAutoConnect", "title": "启动时自动连接 QQ", "description": "启动 Orca 时恢复已绑定 QQ 的连接", "type": "boolean", "default": false },
-      { "key": "qqGroupsEnabled", "title": "允许 QQ 群聊", "description": "全局开关，仍需在插件面板中单独启用每个群", "type": "boolean", "default": false },
-      { "key": "qqSandbox", "title": "使用 QQ 沙箱环境", "description": "仅可在 QQ 未配对且已停止时切换", "type": "boolean", "default": false }
+      {
+        "key": "weixinAutoConnect",
+        "title": "启动时自动连接微信",
+        "description": "启动 Orca 时恢复已绑定微信的连接",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "qqAutoConnect",
+        "title": "启动时自动连接 QQ",
+        "description": "启动 Orca 时恢复已绑定 QQ 的连接",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "qqGroupsEnabled",
+        "title": "允许 QQ 群聊",
+        "description": "全局开关，仍需在插件面板中单独启用每个群",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "qqSandbox",
+        "title": "使用 QQ 沙箱环境",
+        "description": "仅可在 QQ 未配对且已停止时切换",
+        "type": "boolean",
+        "default": false
+      }
     ],
     "panels": [
       {
@@ -58,5 +82,6 @@
     {
       "kind": "notifications:show"
     }
-  ]
+  ],
+  "license": "MIT"
 }
