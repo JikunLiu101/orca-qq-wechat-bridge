@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+
+repo="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+data="$HOME/.local/share/orca-im-plugin"
+entry="$HOME/.local/bin/orca-im-bridge"
+
+managed_entry() {
+  [ ! -L "$entry" ] && [ -f "$entry" ] && {
+    [ "$(sed -n '2{p;q;}' "$entry")" = '# Managed by Orca IM Bridge' ] ||
+      printf '%s\n' '#!/bin/sh' 'exec node --disable-warning=ExperimentalWarning "$HOME/.local/share/orca-im-plugin/src/cli.ts" "$@"' |
+        cmp -s "$entry" -
+  }
+}
+
+if { [ -e "$entry" ] || [ -L "$entry" ]; } && ! managed_entry; then
+  printf '%s\n' "Cannot install orca-im-bridge: unrelated file or link already exists at $entry." >&2
+  exit 1
+fi
+
+temporary=
+trap 'if [ -n "$temporary" ]; then rm -f "$temporary"; fi' EXIT
+trap 'exit 1' HUP INT TERM
+
+copy_if_changed() {
+  source=$1
+  destination=$2
+  mode=$3
+  if [ -L "$destination" ] || { [ -e "$destination" ] && [ ! -f "$destination" ]; }; then
+    printf '%s\n' "Cannot update $destination: expected a regular file." >&2
+    exit 1
+  fi
+  if cmp -s "$source" "$destination"; then
+    if [ "$mode" = 0755 ] && [ ! -x "$destination" ]; then chmod 0755 "$destination"; fi
+    return
+  fi
+  temporary=$(mktemp "${destination}.XXXXXX")
+  install -m "$mode" "$source" "$temporary"
+  if [ "$destination" = "$entry" ]; then
+    if [ -e "$entry" ] || [ -L "$entry" ]; then
+      if ! managed_entry; then
+        printf '%s\n' "Cannot update orca-im-bridge: unrelated file or link at $entry." >&2
+        exit 1
+      fi
+      mv -f "$temporary" "$entry"
+    else
+      ln "$temporary" "$entry"
+      rm -f "$temporary"
+    fi
+  else
+    mv -f "$temporary" "$destination"
+  fi
+  temporary=
+}
+
+mkdir -p "$data/src/core" "$data/src/channels/qq" "$HOME/.local/bin"
+for path in src/core/outbound-rpc.ts src/core/persistence.ts src/core/platform.ts src/channels/qq/policy.ts src/channels/qq/access.ts src/cli.ts; do
+  copy_if_changed "$repo/$path" "$data/$path" 0644
+done
+copy_if_changed "$repo/bin/orca-im-bridge" "$entry" 0755

@@ -1,0 +1,337 @@
+import type {} from 'orca/frame'
+import { channels, requestEvent, stateEvent, type Channel, type Snapshot } from './protocol.ts'
+
+type Result = { ok: true; snapshot: Snapshot } | { ok: false; error: string }
+
+const get = <T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = document) =>
+  root.querySelector<T>(selector)!
+const button = (selector: string, root?: ParentNode) => get<HTMLButtonElement>(selector, root)
+const input = (selector: string, root?: ParentNode) => get<HTMLInputElement>(selector, root)
+const labels = {
+  stopped: '已停止', connecting: '连接中', connected: '已连接',
+  retrying: '等待重连', expired: '凭据或平台拒绝连接'
+}
+const messages: Record<string, string> = {
+  configure: 'QQ 配置失败，请核对 AppID、AppSecret、网络以及 Orca 的系统密钥环。',
+  refresh: '无法读取本机 Bot 列表，请检查 Orca Runtime。',
+  start: '无法启动，请核对 Bot 选择、频道绑定和系统密钥环。',
+  verify: '验证码提交失败，请核对微信显示的数字。'
+}
+
+let snapshot: Snapshot | undefined
+let busy = false
+let confirming: Channel | undefined
+const appId = input('#app-id')
+const appSecret = input('#app-secret')
+const code = input('#code')
+const groupList = get<HTMLSelectElement>('#qq-group-list')
+const groupId = input('#qq-group-id')
+const groupOwner = input('#qq-group-owner')
+const groupBot = get<HTMLSelectElement>('#qq-group-bot')
+const groupEnabled = input('#qq-group-enabled')
+const dmMembers = get<HTMLSelectElement>('#qq-dm-members')
+const groupMembers = get<HTMLSelectElement>('#qq-group-members')
+const qrImage = get<HTMLImageElement>('#qr')
+const qqImage = get<HTMLImageElement>('#qq-qr')
+const diagnostics = get('#diagnostics')
+
+function showError(message = '') {
+  const error = get('#error')
+  error.textContent = message
+  error.hidden = !message
+}
+
+async function action(name: string, channel?: Channel, data?: Record<string, string | boolean>) {
+  busy = true
+  showError()
+  render()
+  try {
+    const result = await orca.plugin.request(requestEvent, { action: name, ...(channel && { channel }), ...data },
+      { timeoutMs: 45_000 }) as Result
+    if (!result.ok) throw new Error(result.error)
+    snapshot = result.snapshot
+  } catch (error) {
+    if (error instanceof Error && error.message === 'credential_unlock_required') {
+      showError('无法读取原凭据，请解锁 Orca 的系统密钥环后重试。')
+      return
+    }
+    showError(messages[name] ?? '操作失败，请检查频道状态并重试。')
+  } finally {
+    busy = false
+    render()
+  }
+}
+
+function channelControls(channel: Channel) {
+  const root = get(`#${channel} .controls`)
+  root.replaceWith(get<HTMLTemplateElement>('#channel-controls').content.cloneNode(true))
+  const section = get(`#${channel}`)
+  const select = get<HTMLSelectElement>('[data-bot]', section)
+  const chatMode = get<HTMLSelectElement>('[data-chat-mode]', section)
+  const outbound = input('[data-outbound] input', section)
+  const start = button('[data-start]', section)
+  const stop = button('[data-stop]', section)
+  const unbind = button('[data-unbind]', section)
+  const confirmUnbind = button('[data-confirm-unbind]', section)
+  const status = get('[data-connection]', section)
+  const actions = get('[data-actions]', section)
+  const binding = get('[data-binding]', section)
+  let botOptions: Snapshot['botOptions'] = []
+
+  if (channel === 'qq') {
+    actions.prepend(button('#qq-generate'), button('#qq-cancel'))
+  } else {
+    actions.prepend(button('#generate'), button('#cancel-qr'))
+  }
+  select.onchange = () => {
+    if (select.value !== '@choose') void action('select', channel, { bot: select.value })
+  }
+  chatMode.onchange = () => void action('chatMode', channel, { mode: chatMode.value })
+  start.onclick = () => void action('start', channel)
+  stop.onclick = () => void action('stop', channel)
+  unbind.onclick = () => { confirming = channel; render() }
+  confirmUnbind.onclick = () => {
+    confirming = undefined
+    void action('unbind', channel)
+  }
+  button('[data-cancel-unbind]', section).onclick = () => { confirming = undefined; render() }
+  outbound.onchange = () => void action('outbound', channel, { allowed: outbound.checked })
+
+  return (state: Snapshot) => {
+    const current = state.channels[channel]
+    const selected = state.selected[channel]
+    if (botOptions.length !== state.botOptions.length || botOptions.some((bot, index) =>
+      bot.value !== state.botOptions[index].value || bot.label !== state.botOptions[index].label)) {
+      botOptions = state.botOptions
+      select.replaceChildren(new Option('选择本机 Bot', '@choose'),
+        ...botOptions.map(bot => new Option(bot.label, bot.value)))
+    }
+    select.value = botOptions.some(bot => bot.value === selected) ? selected : '@choose'
+    select.disabled = busy
+    const existing = state.existingChats?.[channel]
+    const custom = chatMode.querySelector('option[value=existing]')
+    if (existing && !custom) chatMode.add(new Option('手机选定的会话', 'existing'))
+    if (!existing) custom?.remove()
+    chatMode.value = existing ? 'existing' : state.chatModes?.[channel] ?? 'independent'
+    chatMode.disabled = busy || !state.chatModes
+    select.parentElement!.hidden = !botOptions.length
+    get('[data-no-bots]', section).hidden = Boolean(botOptions.length)
+    const expired = channel === 'weixin' && current.connection === 'expired'
+    const waitingForScan = channel === 'weixin' ? Boolean(state.qr.png) : state.qqQr.active
+    const unbound = current.connection === 'stopped' && !current.credentialSaved
+    const idleLabel = channel === 'weixin'
+      ? (waitingForScan ? '等待扫码' : '待绑定')
+      : (waitingForScan ? '等待手机确认' : '待连接')
+    status.dataset.connection = current.connection
+    const statusLabel = expired ? '登录失效' : unbound ? idleLabel : labels[current.connection]
+    if (status.textContent !== statusLabel) status.textContent = statusLabel
+    binding.hidden = !current.credentialSaved
+    binding.textContent = current.paired ? '已配对' : '凭据已保存，待配对'
+    start.disabled = busy || !current.credentialSaved || current.running || !selected || expired
+    stop.hidden = unbind.hidden = !current.credentialSaved
+    stop.disabled = busy || current.connection === 'stopped'
+    unbind.disabled = confirmUnbind.disabled = busy
+    get('[data-confirm]', section).hidden = confirming !== channel
+    get('[data-outbound]', section).hidden = !current.paired
+    outbound.checked = current.outboundAllowed
+    outbound.disabled = busy
+  }
+}
+
+const renderChannels = channels.map(channelControls)
+const verify = button('#verify')
+const configure = button('#configure')
+const qqGenerate = button('#qq-generate')
+const qqCancel = button('#qq-cancel')
+
+function renderQr(image: HTMLImageElement, status: HTMLElement, qr: Snapshot['qr']) {
+  status.textContent = qr.status
+  status.hidden = !qr.status
+  if (qr.png) {
+    const src = `data:image/png;base64,${qr.png}`
+    if (image.getAttribute('src') !== src) image.src = src
+  } else {
+    image.removeAttribute('src')
+  }
+  image.hidden = !qr.png
+}
+
+function render() {
+  get('main').hidden = !snapshot
+  get('#loading').hidden = Boolean(snapshot) || !get('#error').hidden
+  button('#retry').hidden = Boolean(snapshot) || get('#error').hidden
+  button('#retry').disabled = busy
+  if (!snapshot) return
+
+  const { runtime, protection, socket, channels: states, qr, qqQr, pairingCode } = snapshot
+  const hasKeyring = protection !== 'unavailable'
+  button('#refresh').disabled = busy
+  get('#keyring-warning').hidden = hasKeyring
+  get('#linux-credential-warning').hidden = protection !== 'linux-local-file' && !snapshot.fallbackSaved
+  get('#keyring-unlock').hidden = !Object.values(states).some(state => state.lastError?.code === 'saved_credential_unlock_required')
+  get('#cli-warning').hidden = !snapshot.cliInstallFailed
+  for (const renderChannel of renderChannels) renderChannel(snapshot)
+
+  const expired = states.weixin.connection === 'expired'
+  get('#weixin-bind-hint').hidden = states.weixin.credentialSaved || expired
+  get('#weixin-expiry').hidden = !expired
+  const canScanWeixin = !states.weixin.credentialSaved || expired
+  const generate = button('#generate')
+  generate.hidden = !canScanWeixin
+  generate.textContent = expired ? '重新扫码' : qr.status ? '刷新二维码' : '扫码绑定'
+  generate.disabled = busy || !hasKeyring
+  button('#cancel-qr').hidden = !canScanWeixin || !qr.status
+  button('#cancel-qr').disabled = busy
+  get('#weixin-qr-panel').hidden = !qr.png && !qr.status
+  renderQr(qrImage, get('#qr-status'), qr)
+  button('#save-qr').hidden = !qr.png
+  get('#verification').hidden = qr.status !== '请输入微信显示的验证码'
+  verify.disabled = busy || !code.value
+
+  const qqBound = states.qq.credentialSaved
+  const qqStartHint = get('#qq-start-hint')
+  qqStartHint.hidden = states.qq.running
+  qqStartHint.textContent = qqBound ? '选择 Bot 后点击「启动」。' : '在手机 QQ 扫码并选择「连接」，再回到这里点击「启动」。'
+  const manual = get<HTMLDetailsElement>('#qq-manual')
+  manual.hidden = qqBound
+  if (qqBound) {
+    manual.open = false
+    appId.value = appSecret.value = ''
+  }
+  qqGenerate.hidden = qqBound
+  qqGenerate.disabled = busy || !hasKeyring || Boolean(qqQr.active)
+  qqGenerate.textContent = !qqQr.active && qqQr.status ? '重新生成二维码' : '连接 QQ'
+  qqCancel.hidden = qqBound || !qqQr.active
+  qqCancel.disabled = busy
+  get('#qq-qr-panel').hidden = qqBound || (!qqQr.png && !qqQr.status)
+  renderQr(qqImage, get('#qq-qr-status'), qqQr)
+  appId.disabled = appSecret.disabled = busy || !hasKeyring
+  configure.disabled = busy || !hasKeyring || !appId.value || !appSecret.value
+  const qqConnected = states.qq.connection === 'connected'
+  get('#qq-pairing').hidden = states.qq.paired || (!qqConnected && !pairingCode)
+  get('#qq-pairing-hint').hidden = !qqConnected || Boolean(pairingCode)
+  get('#qq-test-hint').hidden = !qqConnected || !states.qq.paired
+  button('#pair').disabled = busy || (!pairingCode && (!snapshot.selected.qq || !hasKeyring))
+  button('#pair').textContent = pairingCode ? '取消配对' : '生成 QQ 配对码'
+  get('#pair-instructions').hidden = !pairingCode
+  get('#pairing-code').textContent = pairingCode ? `/pair ${pairingCode}` : ''
+  const pending = snapshot.pendingQQ ?? []
+  const selectedQQ = snapshot.selected.qq
+  const pendingRoot = get('#qq-pending')
+  const pendingList = get('#qq-pending-list', pendingRoot)
+  pendingRoot.hidden = !pending.length
+  pendingList.replaceChildren(...pending.map(item => {
+    const row = document.createElement('div')
+    row.className = 'row'
+    const label = document.createElement('span')
+    label.textContent = item.kind === 'group' ? `群 ${item.group}，成员 ${item.member}` : `成员 ${item.member}`
+    const authorize = document.createElement('button')
+    authorize.textContent = '授权此目标'
+    authorize.disabled = busy || !selectedQQ || !hasKeyring
+    authorize.onclick = () => void action('authorize', 'qq', { key: item.key, confirm: true })
+    row.append(label, authorize)
+    return row
+  }))
+  renderQQAccess(snapshot)
+  diagnostics.textContent = JSON.stringify({ runtime, protection, socket, channels: states }, null, 2)
+}
+
+function options(select: HTMLSelectElement, placeholder: string, rows: { value: string; label: string }[]) {
+  if (select.options.length === rows.length + 1 && rows.every((row, index) =>
+    select.options[index + 1].value === row.value && select.options[index + 1].text === row.label)) return
+  const prior = select.value
+  select.replaceChildren(new Option(placeholder, ''), ...rows.map(row => new Option(row.label, row.value)))
+  select.value = rows.some(row => row.value === prior) ? prior : ''
+}
+
+function renderQQAccess(state: Snapshot) {
+  const settings = state.qqOptions
+  const qq = state.channels.qq
+  get('#qq-access').hidden = !qq.paired || !settings
+  if (!settings) return
+  options(groupList, '新群', settings.groups.map(group => ({ value: group.id, label: group.id })))
+  options(groupBot, '选择本机 Bot', state.botOptions)
+  const editing = settings.groups.find(group => group.id === groupList.value)
+  options(dmMembers, '选择成员', settings.members.map(member => ({ value: member, label: member })))
+  options(groupMembers, '选择成员', (editing?.members ?? []).map(member => ({ value: member, label: member })))
+  groupList.disabled = groupBot.disabled = groupEnabled.disabled = busy
+  groupId.disabled = groupOwner.disabled = busy || Boolean(editing)
+  button('#qq-group-save').disabled = busy || !groupId.value || !groupOwner.value || !groupBot.value
+  button('#qq-dm-revoke').disabled = busy || !dmMembers.value
+  button('#qq-group-revoke').disabled = busy || !editing || !groupMembers.value
+}
+
+groupList.onchange = () => {
+  const group = snapshot?.qqOptions?.groups.find(group => group.id === groupList.value)
+  groupId.value = group?.id ?? ''
+  groupOwner.value = group?.owner ?? ''
+  groupBot.value = group?.bot ?? ''
+  groupEnabled.checked = group?.enabled ?? false
+  render()
+}
+groupId.oninput = groupOwner.oninput = groupBot.onchange = dmMembers.onchange = groupMembers.onchange = render
+button('#qq-group-save').onclick = async () => {
+  const editing = groupId.value.trim()
+  await action('groupSave', 'qq', {
+    group: editing, owner: groupOwner.value.trim(), bot: groupBot.value, enabled: groupEnabled.checked
+  })
+  if (snapshot?.qqOptions?.groups.some(group => group.id === editing)) {
+    groupList.value = editing
+    render()
+  }
+}
+button('#qq-dm-revoke').onclick = () => void action('memberRevoke', 'qq', { member: dmMembers.value })
+button('#qq-group-revoke').onclick = () => void action('memberRevoke', 'qq', {
+  group: groupList.value, member: groupMembers.value
+})
+
+button('#retry').onclick = () => void action('snapshot')
+button('#refresh').onclick = () => void action('refresh')
+button('#generate').onclick = () => void action('generate', 'weixin')
+button('#cancel-qr').onclick = () => void action('cancel', 'weixin')
+qqGenerate.onclick = () => void action('generate', 'qq')
+qqCancel.onclick = () => void action('cancel', 'qq')
+button('#save-qr').onclick = async () => {
+  const png = snapshot?.qr.png
+  if (!png || !orca.files) return
+  try {
+    const bytes = Uint8Array.from(atob(png), char => char.charCodeAt(0))
+    await orca.files.saveAs({ suggestedName: 'weixin-ilink-qr.png', mimeType: 'image/png', data: bytes.buffer })
+  } catch {
+    showError('二维码文件保存失败。')
+  }
+}
+code.oninput = appId.oninput = appSecret.oninput = render
+verify.onclick = () => {
+  const value = code.value
+  code.value = ''
+  void action('verify', 'weixin', { code: value })
+}
+configure.onclick = () => {
+  const id = appId.value
+  const secret = appSecret.value
+  appId.value = appSecret.value = ''
+  void action('configure', 'qq', { appId: id, secret })
+}
+button('#pair').onclick = () => void action(snapshot?.pairingCode ? 'cancelPair' : 'pair', 'qq')
+button('#copy-diagnostics').onclick = async () => {
+  const status = get('#copy-status')
+  try {
+    await navigator.clipboard.writeText(diagnostics.textContent ?? '')
+    status.textContent = '已复制脱敏诊断信息。'
+  } catch {
+    get<HTMLDetailsElement>('#diagnostics-details').open = true
+    const range = document.createRange()
+    range.selectNodeContents(diagnostics)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    status.textContent = '请使用系统复制快捷键复制所选诊断信息。'
+  }
+  status.hidden = false
+}
+orca.plugin.on(stateEvent, payload => {
+  snapshot = payload as Snapshot
+  render()
+})
+void action('snapshot')

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Managed by Orca IM Bridge
+exec node --disable-warning=ExperimentalWarning "$HOME/.local/share/orca-im-plugin/src/cli.ts" "$@"

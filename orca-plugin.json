@@ -1,0 +1,58 @@
+{
+  "manifestVersion": 2,
+  "id": "qq-wechat-bridge",
+  "name": "QQ & WeChat Bridge",
+  "version": "0.1.0",
+  "description": "Connect Weixin iLink and QQ Bot to local Orca bots.",
+  "author": {
+    "name": "Orca IM"
+  },
+  "engines": {
+    "orca": ">=1.4.265"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "settings": [
+      { "key": "weixinAutoConnect", "title": "启动时自动连接微信", "description": "启动 Orca 时恢复已绑定微信的连接", "type": "boolean", "default": false },
+      { "key": "qqAutoConnect", "title": "启动时自动连接 QQ", "description": "启动 Orca 时恢复已绑定 QQ 的连接", "type": "boolean", "default": false },
+      { "key": "qqGroupsEnabled", "title": "允许 QQ 群聊", "description": "全局开关，仍需在插件面板中单独启用每个群", "type": "boolean", "default": false },
+      { "key": "qqSandbox", "title": "使用 QQ 沙箱环境", "description": "仅可在 QQ 未配对且已停止时切换", "type": "boolean", "default": false }
+    ],
+    "panels": [
+      {
+        "id": "qq-wechat-bridge",
+        "title": "QQ & WeChat Bridge",
+        "icon": "bot",
+        "entry": "src/panel.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "qq-wechat-bridge.status",
+        "title": "IM Bridge: Status"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "im-status",
+        "text": "IM",
+        "icon": "bot",
+        "command": "qq-wechat-bridge.status"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

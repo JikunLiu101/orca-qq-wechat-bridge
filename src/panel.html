@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: var(--orca-background, Canvas);
+      --surface: var(--orca-card, var(--page));
+      --text: var(--orca-foreground, CanvasText);
+      --muted: color-mix(in srgb, var(--text) 74%, var(--surface));
+      --line: var(--orca-border, color-mix(in srgb, var(--text) 24%, var(--surface)));
+      --soft: color-mix(in srgb, var(--text) 5%, var(--surface));
+      --option-hover: color-mix(in srgb, var(--text) 12%, var(--surface));
+      --option-selected: color-mix(in srgb, var(--text) 20%, var(--surface));
+    }
+    :root.light { color-scheme: light; }
+    :root.dark { color-scheme: dark; }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--text);
+      font: 12px/1.5 var(--orca-font-sans, system-ui, sans-serif);
+    }
+    main { display: grid; gap: 10px; padding: 12px 12px 18px; }
+    h1, h2, p, pre { margin: 0; }
+    p, code { overflow-wrap: anywhere; }
+    .page-header, .channel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .page-header { align-items: flex-start; padding: 1px; }
+    h1 { font-size: 17px; line-height: 1.25; letter-spacing: -.025em; font-weight: 730; }
+    .subhead { margin-top: 3px; color: var(--muted); font-size: 11px; }
+
+    .channel {
+      display: grid;
+      gap: 8px;
+      min-width: 0;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+    }
+    h2 { font-size: 13px; line-height: 1.25; }
+    .subtitle { margin-top: 2px; }
+    .subtitle, .status, .check { color: var(--muted); font-size: 10px; }
+    [data-connection] {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex: 0 1 auto;
+      padding: 3px 7px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      font-size: 10px;
+    }
+    [data-connection]::before {
+      content: "";
+      width: 5px;
+      height: 5px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: .72;
+    }
+    [data-connection="connected"], [data-connection="expired"] { font-weight: 700; }
+    .fields, .routing, .field { display: grid; gap: 7px; min-width: 0; }
+    .routing { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .field { gap: 3px; color: var(--muted); font-size: 10px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .row span { min-width: 0; overflow-wrap: anywhere; }
+
+    button, select, input { font: inherit; color: inherit; }
+    button, select, input:not([type="checkbox"]) {
+      min-width: 0;
+      max-width: 100%;
+      min-height: 29px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: transparent;
+    }
+    button { padding: 5px 9px; font-size: 10px; font-weight: 650; cursor: pointer; }
+    button:not(:disabled):hover { background: var(--soft); }
+    button.primary { border-color: var(--text); background: var(--text); color: var(--surface); }
+    button.primary:not(:disabled):hover { background: var(--text); opacity: .85; }
+    button.quiet {
+      min-height: 26px;
+      padding-inline: 6px;
+      border-color: transparent;
+      color: var(--muted);
+      font-weight: 550;
+    }
+    #refresh, #copy-diagnostics { flex-shrink: 0; }
+    #refresh { font-weight: 550; }
+    :disabled { opacity: .62; cursor: not-allowed; }
+    :focus-visible { outline: 2px solid var(--orca-ring, currentColor); outline-offset: 2px; }
+    select, input:not([type="checkbox"]) {
+      width: 100%;
+      height: 29px;
+      padding: 0 8px;
+      color: var(--text);
+      font-size: 11px;
+    }
+    select { text-overflow: ellipsis; }
+    select option { color: var(--text); background: var(--surface); }
+    @supports (appearance: base-select) {
+      select, select::picker(select) { appearance: base-select; }
+      select::picker(select) {
+        max-inline-size: calc(100vw - 18px);
+        max-block-size: 17rem;
+        margin-block: 3px;
+        padding: 3px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 15%, transparent);
+        font: inherit;
+      }
+      select::picker-icon {
+        content: "";
+        align-self: center;
+        width: 5px;
+        height: 5px;
+        flex-shrink: 0;
+        margin-inline-end: 2px;
+        border-right: 1px solid currentColor;
+        border-bottom: 1px solid currentColor;
+        color: var(--muted);
+        transform: translateY(-1px) rotate(45deg);
+      }
+      select option {
+        min-height: 26px;
+        padding: 3px 6px;
+        border-radius: 4px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      select option:checked { background: var(--option-selected); font-weight: 650; }
+      select option:not(:checked):is(:hover, :focus-visible) { background: var(--option-hover); }
+      select option:focus-visible { outline-offset: -2px; }
+    }
+    .check { display: flex; align-items: flex-start; gap: 6px; line-height: 1.45; }
+    .check input {
+      width: 13px;
+      height: 13px;
+      flex: 0 0 auto;
+      margin: 1px 0 0;
+      accent-color: var(--text);
+    }
+    #qq-sandbox-label { margin-inline-start: auto; }
+    #loading, #error, #retry { margin: 10px 12px 0; }
+    #error { color: var(--orca-destructive, var(--text)); }
+    .notice, .qr {
+      padding: 7px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--soft);
+    }
+    .qr { display: grid; align-items: center; gap: 8px; }
+    .qr:has(img:not([hidden])) { grid-template-columns: min(60%, 192px) minmax(0, 1fr); }
+    .qr-image {
+      display: block;
+      width: 100%;
+      height: auto;
+      padding: 4px;
+      border-radius: 6px;
+      background: white;
+      image-rendering: pixelated;
+    }
+    .qr-copy { display: grid; gap: 6px; min-width: 0; }
+    .qr-copy button { justify-self: start; }
+    #pairing-code {
+      width: fit-content;
+      max-width: 100%;
+      padding: 4px 7px;
+      border: 1px dashed var(--line);
+      border-radius: 5px;
+      font: 600 11px/1.3 var(--orca-font-mono, monospace);
+    }
+    .channel details, .diagnostic-row { padding-top: 7px; border-top: 1px solid var(--line); }
+    summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 20px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      list-style: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::marker { content: ""; }
+    summary::after {
+      content: "";
+      width: 4px;
+      height: 4px;
+      flex: 0 0 auto;
+      margin-inline-end: 4px;
+      border-right: 1px solid currentColor;
+      border-bottom: 1px solid currentColor;
+      transform: rotate(-45deg);
+    }
+    details[open] > summary { color: var(--text); }
+    details[open] > summary::after { transform: rotate(45deg); }
+    details .fields { padding-top: 8px; }
+    .diagnostic-row { display: flex; align-items: flex-start; gap: 8px; }
+    .diagnostic-row details { flex: 1; min-width: 0; }
+    .diagnostic-row summary { min-height: 26px; }
+    pre {
+      max-height: 16rem;
+      overflow: auto;
+      margin-top: 4px;
+      padding: 7px;
+      border-radius: 6px;
+      background: var(--soft);
+      color: var(--muted);
+      font: 10px/1.55 var(--orca-font-mono, monospace);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 320px) {
+      main { padding: 10px 9px 16px; gap: 8px; }
+      .channel { padding: 9px; gap: 7px; }
+      .row { gap: 4px; }
+      button { padding-inline: 7px; }
+    }
+  </style>
+</head>
+<body>
+  <p id="loading" role="status">正在读取桥接状态…</p>
+  <p id="error" role="alert" hidden></p>
+  <button id="retry" hidden>重试</button>
+  <main hidden>
+    <header class="page-header">
+      <div>
+        <h1>频道连接</h1>
+        <p class="subhead">管理 IM 通道与本机 Bot</p>
+      </div>
+      <button id="refresh">刷新 Bot 列表</button>
+    </header>
+    <p id="linux-credential-warning" class="notice" hidden>Linux 系统密钥环不可用时，新凭据以明文保存在当前用户的私有文件中。解锁后点击「刷新 Bot 列表」，迁移成功后会删除该副本。</p>
+    <p id="keyring-unlock" class="notice" hidden>现有凭据需要解锁 Orca 的系统密钥环，然后再启动频道。</p>
+    <p id="keyring-warning" class="notice" hidden>Orca 的系统密钥环不可用，无法保存频道凭据。</p>
+    <p id="cli-warning" class="notice" role="status" hidden>无法安装或更新本机命令 orca-im-bridge。请查看插件日志中的冲突路径或权限错误。</p>
+
+    <section id="weixin" class="channel" aria-labelledby="weixin-title">
+      <header class="channel-header">
+        <div>
+          <h2 id="weixin-title">微信 iLink</h2>
+          <p class="subtitle">扫码绑定 · 选择 Bot 后启动</p>
+        </div>
+        <span data-connection aria-live="polite"></span>
+      </header>
+      <p id="weixin-bind-hint" class="status">先扫码绑定微信。登录后仍需选择 Bot 并点击「启动」。</p>
+      <p id="weixin-expiry" class="status" role="status" hidden>微信登录已失效。请用原微信账号重新扫码，然后点击「启动」。</p>
+      <div class="controls"></div>
+      <button id="generate" class="primary">扫码绑定</button>
+      <button id="cancel-qr" hidden>取消扫码</button>
+      <div id="weixin-qr-panel" class="qr" hidden>
+        <img id="qr" class="qr-image" alt="微信 iLink 扫码二维码" hidden>
+        <div class="qr-copy">
+          <p id="qr-status" class="status" role="status" hidden></p>
+          <button id="save-qr" hidden>保存二维码 PNG</button>
+        </div>
+      </div>
+      <div id="verification" class="fields notice" hidden>
+        <label class="field">微信验证码 <input id="code" maxlength="12" inputmode="numeric"></label>
+        <button id="verify">提交验证码</button>
+      </div>
+    </section>
+
+    <section id="qq" class="channel" aria-labelledby="qq-title">
+      <header class="channel-header">
+        <div>
+          <h2 id="qq-title">QQ 官方 Bot</h2>
+          <p class="subtitle">连接后启动，再完成个人配对</p>
+        </div>
+        <span data-connection aria-live="polite"></span>
+      </header>
+      <p id="qq-start-hint" class="status" hidden></p>
+      <div class="controls"></div>
+      <button id="qq-generate" class="primary">连接 QQ</button>
+      <button id="qq-cancel" hidden>取消扫码</button>
+      <div id="qq-qr-panel" class="qr" hidden>
+        <img id="qq-qr" class="qr-image" alt="QQ 机器人绑定二维码" hidden>
+        <div class="qr-copy">
+          <p class="status">用手机 QQ 扫码，选择要接入的机器人并确认连接。</p>
+          <p id="qq-qr-status" class="status" role="status" hidden></p>
+        </div>
+      </div>
+      <details id="qq-manual">
+        <summary>手动填写凭据</summary>
+        <div class="fields">
+          <label class="field">AppID <input id="app-id" type="password" maxlength="32" inputmode="numeric" autocomplete="off"></label>
+          <label class="field">AppSecret <input id="app-secret" type="password" maxlength="256" autocomplete="off"></label>
+          <button id="configure">校验并保存凭据</button>
+        </div>
+      </details>
+      <div id="qq-pairing" class="fields notice" hidden>
+        <p id="qq-pairing-hint" class="status" hidden>机器人已上线，你的 QQ 还未配对，普通消息暂不会转给 Bot。点击「生成 QQ 配对码」开始。</p>
+        <button id="pair"></button>
+        <div id="pair-instructions" class="fields" hidden>
+          <p class="status">5 分钟内，用自己的 QQ 私聊该机器人，复制并发送下方完整指令。请勿只发配对码或发到群里。过期后可重新生成。</p>
+          <code id="pairing-code"></code>
+          <p class="status">面板显示「已配对」后，再发一条普通消息测试。</p>
+        </div>
+      </div>
+      <p id="qq-test-hint" class="status" hidden>已配对，可以在 QQ 私聊该机器人发送普通消息测试。</p>
+      <div id="qq-pending" class="fields notice" hidden>
+        <p class="status">发现尚未授权的 QQ 目标。仅展示脱敏标识，消息不会提交给 Bot。</p>
+        <div id="qq-pending-list" class="fields"></div>
+      </div>
+      <details id="qq-access" hidden>
+        <summary>QQ群与成员授权</summary>
+        <div class="fields">
+          <label class="field">已配置群<select id="qq-group-list"></select></label>
+          <label class="field">群 openid<input id="qq-group-id" maxlength="128" autocomplete="off"></label>
+          <label class="field">群 owner 的 member_openid<input id="qq-group-owner" maxlength="128" autocomplete="off"></label>
+          <label class="field">群 Bot<select id="qq-group-bot"></select></label>
+          <label class="check"><input type="checkbox" id="qq-group-enabled"> 启用此群</label>
+          <button id="qq-group-save">保存群设置</button>
+          <label class="field">已授权私聊成员<select id="qq-dm-members"></select></label>
+          <button id="qq-dm-revoke">撤销私聊授权</button>
+          <label class="field">已授权所选群成员<select id="qq-group-members"></select></label>
+          <button id="qq-group-revoke">撤销群成员授权</button>
+        </div>
+      </details>
+    </section>
+
+    <div class="diagnostic-row">
+      <details id="diagnostics-details">
+        <summary>诊断信息</summary>
+        <pre id="diagnostics" aria-label="脱敏诊断"></pre>
+      </details>
+      <button id="copy-diagnostics" class="quiet">复制脱敏信息</button>
+    </div>
+    <p id="copy-status" class="status" role="status" hidden></p>
+  </main>
+  <template id="channel-controls">
+    <div class="routing">
+      <label class="field">连接到 Bot<select data-bot></select></label>
+      <label class="field">会话模式
+        <select data-chat-mode>
+          <option value="independent">独立会话</option>
+          <option value="home">主聊天</option>
+        </select>
+      </label>
+    </div>
+    <p class="status" data-no-bots hidden>未发现可用的本机 Bot</p>
+    <p class="status" data-binding hidden></p>
+    <div class="row" data-actions>
+      <button data-start>启动</button>
+      <button data-stop hidden>停止</button>
+      <button data-unbind hidden>解除绑定</button>
+    </div>
+    <div class="fields notice" data-confirm hidden>
+      <p class="status">解除绑定会清除本频道的配对、队列和会话映射。</p>
+      <div class="row">
+        <button data-confirm-unbind>确认解除</button>
+        <button data-cancel-unbind>取消</button>
+      </div>
+    </div>
+    <label class="check" data-outbound hidden><input type="checkbox"> 允许本机命令向已配对联系人发送</label>
+  </template>
+  <script type="module" src="./panel.ts"></script>
+</body>
+</html>
