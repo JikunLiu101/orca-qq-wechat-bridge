@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readdir, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Credentials, CredentialUnavailable } from './core/credentials.ts'
+import { Credentials, CredentialMissing, CredentialUnavailable } from './core/credentials.ts'
 import { onWindows, windowsOwned } from './core/platform.ts'
 import { installWindowsWrapper } from './core/windows-wrapper.ts'
 import { fileURLToPath } from 'node:url'
@@ -118,8 +118,9 @@ class Bridge {
     for (const channel of channels) {
       if (!this.store.read()[channel].enabled || this.store.read()[channel].expired) continue
       try { await this.startRoute(channel) } catch (error) {
-        this.routes[channel].error(error instanceof CredentialUnavailable
-          ? 'saved_credential_unlock_required' : 'saved_credential_unavailable')
+        this.routes[channel].error(error instanceof CredentialMissing
+          ? 'saved_credential_missing'
+          : error instanceof CredentialUnavailable ? 'saved_credential_unlock_required' : 'saved_credential_unavailable')
       }
     }
     this.orca.settings.onDidChange(() => {
@@ -273,7 +274,12 @@ class Bridge {
         this.publish()
         return { ok: true, snapshot: this.snapshot() }
       } catch (error) {
-        return { ok: false, error: error instanceof CredentialUnavailable ? 'credential_unlock_required' : 'action_failed' }
+        return {
+          ok: false,
+          error: error instanceof CredentialMissing
+            ? 'credential_missing'
+            : error instanceof CredentialUnavailable ? 'credential_unlock_required' : 'action_failed'
+        }
       }
     })
     this.pending = result
@@ -540,9 +546,11 @@ class Bridge {
       await this.replace('weixin', credentials, signal, renew)
       this.qr = { status: '微信已绑定。请选择此渠道使用的 Orca Bot，然后点击「启动」连接。' }
     }).catch(error => {
-      this.qr = { status: signal.aborted ? '' : error instanceof CredentialUnavailable
-        ? '无法读取原凭据，请解锁 Orca 的系统密钥环后重试。'
-        : error instanceof Error && error.message.startsWith('QQ QR login is unavailable.')
+      this.qr = { status: signal.aborted ? '' : error instanceof CredentialMissing
+        ? '读不到原凭据，请先解除绑定后重新绑定。'
+        : error instanceof CredentialUnavailable
+          ? '无法读取原凭据，请解锁 Orca 的系统密钥环后重试。'
+          : error instanceof Error && error.message.startsWith('QQ QR login is unavailable.')
           ? '当前直装包不含 QQ 扫码组件。请手动填写 AppID 和 AppSecret，或在源码开发环境按 README 安装可选扫码组件。'
           : '扫码失败或已过期，请重新生成' }
       if (!signal.aborted) this.routes.weixin.error('qr_login_failed')

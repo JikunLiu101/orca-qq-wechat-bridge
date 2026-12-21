@@ -51,6 +51,10 @@ async function action(name: string, channel?: Channel, data?: Record<string, str
     if (!result.ok) throw new Error(result.error)
     snapshot = result.snapshot
   } catch (error) {
+    if (error instanceof Error && error.message === 'credential_missing') {
+      showError('读不到当前插件的已有凭据，请解除绑定后重新绑定。')
+      return
+    }
     if (error instanceof Error && error.message === 'credential_unlock_required') {
       showError('无法读取原凭据，请解锁 Orca 的系统密钥环后重试。')
       return
@@ -169,6 +173,7 @@ function render() {
   get('#keyring-warning').hidden = hasKeyring
   get('#linux-credential-warning').hidden = protection !== 'linux-local-file' && !snapshot.fallbackSaved
   get('#keyring-unlock').hidden = !Object.values(states).some(state => state.lastError?.code === 'saved_credential_unlock_required')
+  get('#credential-missing').hidden = !Object.values(states).some(state => state.lastError?.code === 'saved_credential_missing')
   get('#cli-warning').hidden = !snapshot.cliInstallFailed
   for (const renderChannel of renderChannels) renderChannel(snapshot)
 

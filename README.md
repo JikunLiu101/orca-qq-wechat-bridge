@@ -1,5 +1,10 @@
 # QQ & WeChat Bridge
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-dark.jpg">
+  <img alt="QQ & WeChat Bridge" src="docs/images/cover-light.jpg" width="100%">
+</picture>
+
 在微信和 QQ 中与本机 Orca Bot 对话。两个渠道可以分别选择 Bot，也可以单独启动或停止。
 
 「主聊天」沿用所选 Bot 的桌面对话。「独立会话」单独保存对话记录，切回后可继续之前的对话。

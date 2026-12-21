@@ -9,6 +9,7 @@ type Secrets = {
 }
 
 export class CredentialUnavailable extends Error {}
+export class CredentialMissing extends CredentialUnavailable {}
 
 export class Credentials {
   constructor(private secrets: Secrets, private directory: string, private protectedStore: () => Promise<boolean>,
@@ -39,7 +40,9 @@ export class Credentials {
           await this.secrets.set(key, fallback)
           if (await this.secrets.get(key) === fallback) await this.removeFallback(key)
         } catch {}
+        return fallback
       }
+      throw new CredentialMissing()
     }
     if (fallback) return fallback
     throw new CredentialUnavailable()
