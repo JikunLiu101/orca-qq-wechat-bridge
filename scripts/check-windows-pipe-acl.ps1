@@ -51,7 +51,7 @@ if ($WaitSeconds -gt 0) {
 }
 
 # Treat the first visible record as final. ACL errors must fail the check immediately.
-Assert-OrcaPrivatePipeState $StatePath $sid
+Assert-OrcaPrivateStateFile $StatePath $sid
 $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
 $id = [Guid]::Empty
 if ($state.id -isnot [string] -or -not [Guid]::TryParseExact($state.id, 'D', [ref]$id)) {

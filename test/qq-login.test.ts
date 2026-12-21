@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { diskWait, rpcStatePath, rpcTempRoot } from './helpers/platform.ts'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { weixinLogin } from '../src/channels/weixin/login.ts'
 import { qqLogin, QQConnectorUnavailable } from '../src/channels/qq/login.ts'
@@ -16,7 +16,7 @@ const { dataDirectory, connector, loadConnector } = vi.hoisted(() => ({
   dataDirectory: vi.fn<() => string>(), connector: vi.fn(), loadConnector: vi.fn()
 }))
 vi.mock(import('../src/core/persistence.ts'), async original => ({
-  ...await original(), dataDirectory, socketPath: () => join(dataDirectory(), 'worker.sock')
+  ...await original(), dataDirectory, socketPath: () => rpcStatePath(dataDirectory())
 }))
 vi.mock(import('../src/channels/qq/connector.ts'), () => ({ loadQQConnector: loadConnector }))
 vi.mock(import('../src/channels/weixin/login.ts'), () => ({ weixinLogin: vi.fn() }))
@@ -29,6 +29,7 @@ test('QQ QR reports an actionable message when its optional connector is missing
     .rejects.toBeInstanceOf(QQConnectorUnavailable)
 })
 
+let root: string
 let directory: string
 let panel: (action: object) => Promise<{ ok: boolean; snapshot: Snapshot }>
 let secrets: Map<string, string>
@@ -43,7 +44,8 @@ const callbacks = () => connector.mock.lastCall![0]
 
 beforeEach(async () => {
   vi.useFakeTimers()
-  directory = await mkdtemp(join(tmpdir(), 'orca-qq-login-'))
+  root = await mkdtemp(join(rpcTempRoot, 'orca-qq-login-'))
+  directory = join(root, 'state')
   dataDirectory.mockReturnValue(directory)
   connector.mockReset().mockReturnValue(() => {})
   loadConnector.mockReset().mockResolvedValue({ startQrConnect: connector })
@@ -100,7 +102,7 @@ test('native settings migrate old preferences and drive QQ global and sandbox se
     const qqOptions = (await snapshot()).qqOptions
     expect(qqOptions?.groupsEnabled).toBe(true)
     expect(qqOptions?.sandbox).toBe(true)
-  })
+  }, diskWait)
 })
 
 afterEach(async () => {
@@ -108,7 +110,7 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  await rm(directory, { recursive: true, force: true })
+  await rm(root, { recursive: true, force: true })
 })
 
 test('explicit QQ action generates a PNG and saves only the chosen QQ credentials to the keyring', async () => {
@@ -130,7 +132,7 @@ test('explicit QQ action generates a PNG and saves only the chosen QQ credential
   callbacks().onQrDisplayed?.('https://example.invalid/second')
   expect((await snapshot()).qqQr.png).not.toBe(before.qqQr.png)
   callbacks().onSuccess([credentials])
-  await vi.waitFor(async () => expect((await snapshot()).channels.qq.running).toBe(true))
+  await vi.waitFor(async () => expect((await snapshot()).channels.qq.running).toBe(true), diskWait)
   const after = await snapshot()
   expect(after.channels.qq).toMatchObject({ paired: false, running: true })
   expect(after.selected).toEqual({ qq: 'qq-bot', weixin: 'wx-bot' })
@@ -184,7 +186,7 @@ test('panel shows manual setup guidance only for a missing optional connector', 
   await update('generate')
   await vi.waitFor(async () => {
     expect((await snapshot()).qqQr.status).toContain('手动填写 AppID 和 AppSecret')
-  })
+  }, diskWait)
 
   connector.mockImplementationOnce((callbacks: { onFailure: () => void }) => {
     queueMicrotask(callbacks.onFailure)
@@ -194,7 +196,7 @@ test('panel shows manual setup guidance only for a missing optional connector', 
   await update('generate')
   await vi.waitFor(async () => {
     expect((await snapshot()).qqQr.status).toBe('QQ 扫码绑定失败，请重试。')
-  })
+  }, diskWait)
 })
 
 test('cancel during keyring save discards the new key before the state can reference it', async () => {
@@ -220,10 +222,10 @@ test('cancel during keyring save discards the new key before the state can refer
 test('Weixin QR replacement preserves the selected Bot, starts automatically and survives refresh', async () => {
   loginWeixin.mockResolvedValue({ owner: 'fixture-owner', account: 'fixture-account',
     token: 'fixture-token', base: 'https://ilinkai.weixin.qq.com' })
-  await vi.waitFor(async () => expect((await snapshot()).botOptions).toHaveLength(2))
+  await vi.waitFor(async () => expect((await snapshot()).botOptions).toHaveLength(2), diskWait)
   await update('select', { channel: 'weixin', bot: 'wx-bot' })
   await panel({ channel: 'weixin', action: 'generate' })
-  await vi.waitFor(async () => expect((await snapshot()).channels.weixin.running).toBe(true))
+  await vi.waitFor(async () => expect((await snapshot()).channels.weixin.running).toBe(true), diskWait)
   const result = await snapshot()
   expect(result.qr.status).toBe('微信已绑定，选定 Bot 后自动连接。')
   expect(result.selected.weixin).toBe('wx-bot')
@@ -255,7 +257,7 @@ test('locked keyring is retried after unlock without manual Start', async () => 
     lastError: { code: 'saved_credential_unlock_required' } })
   keyringReady = true
   await vi.advanceTimersByTimeAsync(5000)
-  await vi.waitFor(async () => expect((await snapshot()).channels.qq.running).toBe(true))
+  await vi.waitFor(async () => expect((await snapshot()).channels.qq.running).toBe(true), diskWait)
 })
 
 test('QQ manual credential validation starts an already selected Bot', async () => {
@@ -313,7 +315,7 @@ test.each(['weixin', 'qq'] as const)('expired %s connection does not retry crede
     loginWeixin.mockResolvedValue({ owner: 'fixture-owner', account: 'fixture-account',
       token: 'fixture-token', base: 'https://ilinkai.weixin.qq.com' })
     await update('generate', { channel })
-    await vi.waitFor(async () => expect((await snapshot()).channels.weixin.credentialSaved).toBe(true))
+    await vi.waitFor(async () => expect((await snapshot()).channels.weixin.credentialSaved).toBe(true), diskWait)
   }
   const original = ChannelRuntime.prototype.status
   vi.spyOn(ChannelRuntime.prototype, 'status').mockImplementation(function (this: ChannelRuntime) {
@@ -336,9 +338,9 @@ test('Bot selection during Weixin credential save is preserved atomically', asyn
   await panel({ channel: 'weixin', action: 'generate' })
   await entered.promise
   const selection = update('select', { channel: 'weixin', bot: 'wx-bot' })
-  await vi.waitFor(async () => expect((await snapshot()).selected.weixin).toBe('wx-bot'))
+  await vi.waitFor(async () => expect((await snapshot()).selected.weixin).toBe('wx-bot'), diskWait)
   release.resolve()
   expect((await selection).ok).toBe(true)
-  await vi.waitFor(async () => expect((await snapshot()).channels.weixin.running).toBe(true))
+  await vi.waitFor(async () => expect((await snapshot()).channels.weixin.running).toBe(true), diskWait)
   expect((await snapshot()).selected.weixin).toBe('wx-bot')
 })

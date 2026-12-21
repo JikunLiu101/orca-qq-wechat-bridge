@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { diskWait, rpcStatePath, rpcTempRoot } from './helpers/platform.ts'
+import { assertWindowsPipeState, windowsPrivate } from '../src/core/platform.ts'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { OutboundRpc, Outbox, parseRequest, queueJob, rpcRequest } from '../src/core/outbound-rpc.ts'
@@ -7,8 +8,10 @@ import { emptyState, privateDirectory, QUEUE_LIMIT, recoverChannel, saveState, S
 
 const directories: string[] = []
 async function temp() {
-  const path = await mkdtemp(join(tmpdir(), 'oim-'))
-  directories.push(path)
+  const root = await mkdtemp(join(rpcTempRoot, 'oim-'))
+  directories.push(root)
+  const path = join(root, 'state')
+  await privateDirectory(path)
   return path
 }
 afterEach(async () => {
@@ -17,7 +20,7 @@ afterEach(async () => {
 
 test('file sends through the local RPC queue only files inside outbox', async () => {
   const dir = await temp()
-  const path = join(dir, 'worker.sock')
+  const path = rpcStatePath(dir)
   const directory = join(dir, 'outbox')
   await privateDirectory(directory)
   const valid = join(directory, 'report.txt')
@@ -48,7 +51,7 @@ test('file sends through the local RPC queue only files inside outbox', async ()
 test('RPC uses a private socket, rejects a second worker, and admits sends into a persistent bounded queue', async () => {
   const dir = await temp()
   const file = join(dir, 'state.json')
-  const path = join(dir, 'worker.sock')
+  const path = rpcStatePath(dir)
   const store = await StateStore.open(file)
   await store.update(state => {
     Object.assign(state.weixin, { enabled: true, outboundAllowed: true, peer: 'private-owner' })
@@ -58,8 +61,13 @@ test('RPC uses a private socket, rejects a second worker, and admits sends into 
     ? queue.accept(request) : { ok: true, result: { ready: true } })
   await server.start()
   try {
-    expect((await stat(dir)).mode & 0o777).toBe(0o700)
-    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    if (process.platform === 'win32') {
+      await expect(windowsPrivate(dir)).resolves.toBeUndefined()
+      await expect(assertWindowsPipeState(path)).resolves.toBeUndefined()
+    } else {
+      expect((await stat(dir)).mode & 0o777).toBe(0o700)
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+    }
     const duplicate = new OutboundRpc(path, async () => ({ ok: true, result: {} }))
     await expect(duplicate.start()).rejects.toThrow()
     expect(await rpcRequest(path, { command: 'health' })).toEqual({ ok: true, result: { ready: true } })
@@ -106,12 +114,13 @@ test('durable recovery keeps pending work, resumes iLink at its next part, and j
   const controller = new AbortController()
   const queue = new Outbox(resumed, 'weixin', () => 3, send, changed)
   queue.start(controller.signal)
-  await vi.waitFor(() => expect(changed).toHaveBeenCalledWith('sent'))
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledWith('sent'), diskWait)
   controller.abort()
   await queue.stop()
   expect(send.mock.calls.map(([job]) => job.next)).toEqual([1, 2])
   expect((await StateStore.open(path)).read().weixin.receipts).toEqual([{ id: wx.id, result: 'sent' }])
-  expect((await stat(path)).mode & 0o777).toBe(0o600)
+  if (process.platform === 'win32') await expect(windowsPrivate(path)).resolves.toBeUndefined()
+  else expect((await stat(path)).mode & 0o777).toBe(0o600)
 })
 
 test('serialized state updates retain both channels and malformed state fails closed', async () => {
@@ -126,7 +135,7 @@ test('serialized state updates retain both channels and malformed state fails cl
   expect(state.weixin.cursor).toBe('wx')
   expect(state.qq.replies[0].seq).toBe(2)
   await writeFile(path, '{broken')
-  await expect(StateStore.open(path)).rejects.toThrow()
+  await expect(StateStore.open(path)).rejects.toThrow(SyntaxError)
   expect(await readFile(path, 'utf8')).toBe('{broken')
 })
 

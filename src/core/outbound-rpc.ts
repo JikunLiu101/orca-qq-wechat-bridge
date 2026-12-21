@@ -129,7 +129,7 @@ export class OutboundRpc {
       // protected descriptor before publishing the pipe name and token.
       await secureWindowsPipe(pipeAddress(pipe.id))
       this.pipe = pipe
-      await saveState(this.path, pipe, 'pipe')
+      await saveState(this.path, pipe)
       this.published = true
     } catch (error) {
       await this.stop()

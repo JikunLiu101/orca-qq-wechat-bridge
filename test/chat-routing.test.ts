@@ -10,9 +10,11 @@ import * as weixinSend from '../src/channels/weixin/send.ts'
 import { BotRuntime } from '../src/core/bot-runtime.ts'
 import { ChannelRuntime } from '../src/core/channel-runtime.ts'
 import { emptyState, privateDirectory, saveState, StateStore } from '../src/core/persistence.ts'
+import { diskWait } from './helpers/platform.ts'
 
 test('switches one channel back to its saved chat and returns shared Home Chat replies to their own channels', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'im-chat-routing-'))
+  const root = await mkdtemp(join(tmpdir(), 'im-chat-routing-'))
+  const directory = join(root, 'state')
   const path = join(directory, 'state.json')
   const outbox = join(directory, 'outbox')
   const attachment = join(outbox, 'public.txt')
@@ -89,11 +91,11 @@ test('switches one channel back to its saved chat and returns shared Home Chat r
     wx.start({ owner: 'wx', token: 'test', account: 'test', base: 'https://test.weixin.qq.com' })
     qq.start({ appId: 'test', secret: 'test' })
     await wx.admit([event('wx-independent', 'wx')])
-    await vi.waitFor(() => expect(store.read().weixin.receipts).toHaveLength(1))
+    await vi.waitFor(() => expect(store.read().weixin.receipts).toHaveLength(1), diskWait)
 
     await store.update(state => { state.weixin.chatMode = state.qq.chatMode = 'home' })
     await Promise.all([wx.admit([event('wx-home', 'wx')]), qq.admit([event('qq-home', 'qq')])])
-    await vi.waitFor(() => expect(requests).toHaveLength(3))
+    await vi.waitFor(() => expect(requests).toHaveLength(3), diskWait)
     expect(requests.map(request => request.session)).toEqual(['wx-chat', 'home', 'home'])
     expect(wxSent).toHaveBeenCalledTimes(1)
     expect(qqSent).not.toHaveBeenCalled()
@@ -104,7 +106,7 @@ test('switches one channel back to its saved chat and returns shared Home Chat r
     await vi.waitFor(() => {
       expect(store.read().weixin.receipts.map(row => row.result)).toEqual(['sent', 'sent'])
       expect(store.read().qq.receipts.map(row => row.result)).toEqual(['sent', 'sent'])
-    })
+    }, diskWait)
     expect(wxSent.mock.calls.map(([, job]) => [job.peer, job.text])).toEqual([
       ['wx', 'Reply to wx-independent'], ['wx', 'Reply to wx-home']
     ])
@@ -121,14 +123,14 @@ test('switches one channel back to its saved chat and returns shared Home Chat r
     await writeFile(attachment, 'public')
     await writeFile(privateFile, 'private')
     await wx.admit([event('wx-attachments', 'wx')])
-    await vi.waitFor(() => expect(store.read().weixin.receipts).toHaveLength(3))
+    await vi.waitFor(() => expect(store.read().weixin.receipts).toHaveLength(3), diskWait)
     const attachmentParts = wxSent.mock.calls.slice(2).map(([, job]) => job)
     expect(attachmentParts).toHaveLength(2)
     expect(attachmentParts[1]).toMatchObject({ text: 'Reply to wx-attachments', files: [attachment] })
   } finally {
     await Promise.all([wx.stop(), qq.stop()])
     vi.restoreAllMocks()
-    await rm(directory, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })
 
