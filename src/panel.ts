@@ -19,6 +19,7 @@ const messages: Record<string, string> = {
 }
 
 let snapshot: Snapshot | undefined
+const selecting: Partial<Record<Channel, string>> = {}
 let busy = false
 let confirming: Channel | undefined
 const activeToasts = new Map<string, string>()
@@ -51,7 +52,7 @@ function syncToast(key: string, message: string, kind = 'info') {
     const timer = toastTimers.get(key)
     if (timer) clearTimeout(timer)
     toastTimers.delete(key)
-    get(`#toast-${key}`).remove()
+    get(`#toast-${key}`)?.remove()
     return
   }
   activeToasts.set(key, message)
@@ -95,7 +96,7 @@ async function action(name: string, channel?: Channel, data?: Record<string, str
     const result = await orca.plugin.request(requestEvent, { action: name, ...(channel && { channel }), ...data },
       { timeoutMs: 45_000 }) as Result
     if (!result.ok) throw new Error(result.error)
-    snapshot = result.snapshot
+    acceptSnapshot(result.snapshot)
   } catch (error) {
     if (error instanceof Error && error.message === 'credential_missing') {
       showError('读不到当前插件的已有凭据，请解除绑定后重新绑定。')
@@ -133,8 +134,12 @@ function channelControls(channel: Channel) {
   } else {
     actions.prepend(button('#generate'), button('#cancel-qr'))
   }
-  select.onchange = () => {
-    if (select.value !== '@choose') void action('select', channel, { bot: select.value })
+  select.onchange = async () => {
+    const bot = select.value
+    if (bot === '@choose') return
+    selecting[channel] = bot
+    try { await action('select', channel, { bot }) }
+    finally { delete selecting[channel]; render() }
   }
   chatMode.onchange = () => void action('chatMode', channel, { mode: chatMode.value })
   start.onclick = () => void action('start', channel)
@@ -149,14 +154,21 @@ function channelControls(channel: Channel) {
 
   return (state: Snapshot) => {
     const current = state.channels[channel]
-    const selected = state.selected[channel]
+    const selected = selecting[channel] ?? state.selected[channel]
     if (botOptions.length !== state.botOptions.length || botOptions.some((bot, index) =>
       bot.value !== state.botOptions[index].value || bot.label !== state.botOptions[index].label)) {
       botOptions = state.botOptions
       select.replaceChildren(new Option('选择本机 Bot', '@choose'),
         ...botOptions.map(bot => new Option(bot.label, bot.value)))
     }
-    select.value = botOptions.some(bot => bot.value === selected) ? selected : '@choose'
+    select.querySelector('[data-unavailable]')?.remove()
+    if (selected && !botOptions.some(bot => bot.value === selected)) {
+      const unavailable = new Option(`已选 Bot（暂不可用）：${selected}`, selected)
+      unavailable.dataset.unavailable = ''
+      unavailable.disabled = true
+      select.add(unavailable)
+    }
+    select.value = selected || '@choose'
     select.disabled = busy
     const existing = state.existingChats?.[channel]
     const custom = chatMode.querySelector('option[value=existing]')
@@ -164,7 +176,7 @@ function channelControls(channel: Channel) {
     if (!existing) custom?.remove()
     chatMode.value = existing ? 'existing' : state.chatModes?.[channel] ?? 'independent'
     chatMode.disabled = busy || !state.chatModes
-    select.parentElement!.hidden = !botOptions.length
+    select.parentElement!.hidden = !botOptions.length && !selected
     get('[data-no-bots]', section).hidden = Boolean(botOptions.length)
     const expired = channel === 'weixin' && current.connection === 'expired'
     const waitingForScan = channel === 'weixin' ? Boolean(state.qr.png) : state.qqQr.active
@@ -179,7 +191,7 @@ function channelControls(channel: Channel) {
     binding.textContent = current.paired ? '已配对' : '凭据已保存，待配对'
     start.disabled = busy || !current.credentialSaved || current.running || !selected || expired
     stop.hidden = unbind.hidden = !current.credentialSaved
-    stop.disabled = busy || current.connection === 'stopped'
+    stop.disabled = busy
     unbind.disabled = confirmUnbind.disabled = busy
     get('[data-confirm]', section).hidden = confirming !== channel
     get('[data-outbound]', section).hidden = !current.paired
@@ -254,7 +266,7 @@ function render() {
   const qqBound = states.qq.credentialSaved
   const qqStartHint = get('#qq-start-hint')
   qqStartHint.hidden = states.qq.running
-  qqStartHint.textContent = qqBound ? '选择 Bot 后点击「启动」。' : '在手机 QQ 扫码并选择「连接」，再回到这里点击「启动」。'
+  qqStartHint.textContent = qqBound ? '选择 Bot 后自动连接；主动停止后可点击「启动」恢复。' : '在手机 QQ 扫码并选择「连接」，选定 Bot 后自动连接。'
   const manual = get<HTMLDetailsElement>('#qq-manual')
   manual.hidden = qqBound
   if (qqBound) {
@@ -393,8 +405,13 @@ button('#copy-diagnostics').onclick = async () => {
   }
   status.hidden = false
 }
+function acceptSnapshot(value: Snapshot) {
+  if (snapshot && value.workerSession === snapshot.workerSession && value.revision !== undefined &&
+      snapshot.revision !== undefined && value.revision < snapshot.revision) return
+  snapshot = value
+}
 orca.plugin.on(stateEvent, payload => {
-  snapshot = payload as Snapshot
+  acceptSnapshot(payload as Snapshot)
   render()
 })
 void action('snapshot')

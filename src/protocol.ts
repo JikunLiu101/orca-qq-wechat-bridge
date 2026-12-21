@@ -18,6 +18,8 @@ export type ChannelStatus = {
 }
 
 export type Snapshot = {
+  revision?: number
+  workerSession?: string
   botOptions: { value: string; label: string }[]
   selected: Record<Channel, string>
   chatModes: Record<Channel, ChatMode>

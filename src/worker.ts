@@ -21,7 +21,7 @@ import { QQClient } from './channels/qq/client.ts'
 import { qqCredentials, qqLogin, QQConnectorUnavailable, QQScanTimeout } from './channels/qq/login.ts'
 import type { QQCredentials } from './channels/qq/token.ts'
 
-const recoveryMessage = '打开 Orca 的 IM Bridge 面板，使用原微信账号重新扫码，然后点击「启动」。'
+const recoveryMessage = '打开 Orca 的 IM Bridge 面板，使用原微信账号重新扫码即可恢复连接。'
 
 let running: Bridge | undefined
 
@@ -85,6 +85,18 @@ class Bridge {
   private publishTimer?: ReturnType<typeof setTimeout>
   private shutdown = new AbortController()
   private applyingSettings = false
+  private revision = 0
+  private workerSession = randomUUID()
+  private retryTimer?: ReturnType<typeof setTimeout>
+  private retry = { weixin: { next: 0, delay: 5000 }, qq: { next: 0, delay: 5000 } }
+  private blockedCredential: Partial<Record<Channel, string>> = {}
+  private lifecycle: Record<Channel, Promise<unknown>> = { weixin: Promise.resolve(), qq: Promise.resolve() }
+
+  private exclusive<T>(channel: Channel, action: () => Promise<T>): Promise<T> {
+    const result = this.lifecycle[channel].then(action)
+    this.lifecycle[channel] = result.catch(() => {})
+    return result
+  }
 
   constructor(private orca: OrcaWorkerApi, private socket: OutboundRpc,
     private store: StateStore, directory: string) {
@@ -114,17 +126,12 @@ class Bridge {
       })
     }
     // The slow private Runtime probe must stay out of the worker activation path.
-    void this.refresh().then(() => this.publish(), () => this.publish())
-    for (const channel of channels) {
-      if (!this.store.read()[channel].enabled || this.store.read()[channel].expired) continue
-      try { await this.startRoute(channel) } catch (error) {
-        this.routes[channel].error(error instanceof CredentialMissing
-          ? 'saved_credential_missing'
-          : error instanceof CredentialUnavailable ? 'saved_credential_unlock_required' : 'saved_credential_unavailable')
-      }
-    }
+    void this.refresh().then(() => this.reconcile(), () => {}).finally(() => this.publish())
+    this.scheduleRetry()
     this.orca.settings.onDidChange(() => {
-      if (!this.applyingSettings) void this.applySettings().catch(() => this.orca.log('Plugin settings could not be applied'))
+      if (!this.applyingSettings) {
+        this.pending = this.pending.then(() => this.applySettings()).catch(() => this.orca.log('Plugin settings could not be applied'))
+      }
     })
   }
 
@@ -165,9 +172,8 @@ class Bridge {
     })
     for (const channel of channels) {
       const route = this.routes[channel]
-      const shouldRun = this.store.read()[channel].enabled && !this.store.read()[channel].expired
-      if (shouldRun && !route.status().running) await this.startRoute(channel).catch(() => {})
-      else if (!shouldRun && route.status().running) await route.stop()
+      if (!this.store.read()[channel].enabled) await this.exclusive(channel, () => route.stop())
+      else await this.autoStart(channel)
     }
     this.publish()
   }
@@ -201,9 +207,11 @@ class Bridge {
   async stop() {
     this.shutdown.abort()
     clearTimeout(this.publishTimer)
+    clearTimeout(this.retryTimer)
     await this.cancelQr()
     await this.cancelQQQr()
     await this.pending.catch(() => {})
+    await Promise.all(Object.values(this.lifecycle))
     try {
       await Promise.all(channels.map(channel => this.routes[channel].stop()))
       await this.store.flush()
@@ -222,6 +230,8 @@ class Bridge {
     const { weixin, qq } = this.store.read()
     const settings = qq.qqSettings
     return {
+      revision: ++this.revision,
+      workerSession: this.workerSession,
       ...this.diagnostics(),
       botOptions: this.bots.map(bot => ({ value: bot.id, label: bot.name })),
       selected: {
@@ -302,6 +312,8 @@ class Bridge {
         state[selectedChannel].bot = input.bot as string
         state[selectedChannel].existingChat = undefined
       })
+      await this.setEnabled(selectedChannel, true)
+      await this.autoStart(selectedChannel)
       return
     }
     if (!isChannel(input.channel)) throw new Error('Unknown channel')
@@ -320,15 +332,14 @@ class Bridge {
       case 'start':
         if (!this.bots.some(bot => bot.id === this.store.read()[channel].bot)) throw new Error('Choose a Bot')
         if (channel === 'weixin') await this.cancelQr()
+        await this.setEnabled(channel, true)
         await this.startRoute(channel)
-        await this.orca.settings.set(channel === 'weixin' ? 'weixinAutoConnect' : 'qqAutoConnect', true)
         return
       case 'stop':
         if (channel === 'weixin') await this.cancelQr()
         else await this.cancelQQQr()
-        await this.store.update(state => { state[channel].enabled = false })
-        await route.stop()
-        await this.orca.settings.set(channel === 'weixin' ? 'weixinAutoConnect' : 'qqAutoConnect', false)
+        await this.setEnabled(channel, false)
+        await this.exclusive(channel, () => route.stop())
         return
       case 'outbound':
         if (!route.data.peer || typeof input.allowed !== 'boolean') throw new Error('No paired recipient')
@@ -440,27 +451,93 @@ class Bridge {
   }
 
   private async startRoute(channel: Channel) {
+    return this.exclusive(channel, async () => {
+      try { await this.connect(channel) } catch (error) {
+        const code = error instanceof CredentialMissing ? 'saved_credential_missing'
+          : error instanceof CredentialUnavailable ? 'saved_credential_unlock_required' : 'saved_credential_unavailable'
+        if (error instanceof CredentialMissing) this.blockedCredential[channel] = this.routes[channel].data.credential
+        this.routes[channel].error(code)
+        throw error
+      }
+    })
+  }
+
+  private async connect(channel: Channel) {
     this.shutdown.signal.throwIfAborted()
     const route = this.routes[channel]
+    if (!route.data.enabled || !this.bots.some(bot => bot.id === route.data.bot)) return
     if (route.status().running) return
+    if (route.data.expired || route.status().connection === 'expired') throw new Error('Rescan with the original account')
     await route.stop()
-    if (route.data.expired) throw new Error('Rescan with the original Weixin account')
     const key = route.data.credential
     if (!key) throw new Error('No credentials')
     const saved = await this.credentials.read(key)
     await this.refreshProtection()
     if (!saved) throw new Error('No credentials')
-    const credential = JSON.parse(saved) as WeixinCredentials | QQCredentials
-    if (channel === 'weixin' ? !('owner' in credential) || credential.owner !== route.data.peer : !('appId' in credential)) {
-      throw new Error('Credential state mismatch')
+    let credential: WeixinCredentials | QQCredentials
+    try { credential = JSON.parse(saved) } catch { throw new CredentialMissing() }
+    if (!credential || typeof credential !== 'object' || (channel === 'weixin'
+      ? !('owner' in credential) || credential.owner !== route.data.peer
+      : !('appId' in credential))) {
+      throw new CredentialMissing()
     }
     this.shutdown.signal.throwIfAborted()
-    await this.store.update(state => { state[channel].enabled = true })
-    this.shutdown.signal.throwIfAborted()
     route.start(credential)
+    delete this.blockedCredential[channel]
+  }
+
+  private async setEnabled(channel: Channel, enabled: boolean) {
+    await this.store.update(state => { state[channel].enabled = enabled })
+    this.retry[channel] = { next: 0, delay: 5000 }
+    this.applyingSettings = true
+    try { await this.orca.settings.set(channel === 'weixin' ? 'weixinAutoConnect' : 'qqAutoConnect', enabled) }
+    finally { this.applyingSettings = false }
+  }
+
+  private canAutoStart(channel: Channel) {
+    const route = this.routes[channel]
+    return !this.shutdown.signal.aborted && route.data.enabled && Boolean(route.data.credential && route.data.bot) &&
+      !route.data.expired && route.status().connection !== 'expired' && !route.status().running &&
+      this.blockedCredential[channel] !== route.data.credential
+  }
+
+  private async autoStart(channel: Channel) {
+    const route = this.routes[channel]
+    if (!this.canAutoStart(channel) || !this.bots.some(bot => bot.id === route.data.bot)) return
+    await this.startRoute(channel).catch(() => {})
+    const retry = this.retry[channel]
+    retry.next = Date.now() + retry.delay
+    retry.delay = route.status().running ? 5000 : Math.min(retry.delay * 2, 60_000)
+  }
+
+  private async reconcile() {
+    for (const channel of channels) {
+      if (Date.now() >= this.retry[channel].next) await this.autoStart(channel)
+    }
+  }
+
+  private scheduleRetry() {
+    this.retryTimer = setTimeout(() => {
+      this.pending = this.pending.then(async () => {
+        if (this.shutdown.signal.aborted) return
+        if (channels.some(channel => this.canAutoStart(channel) && Date.now() >= this.retry[channel].next)) {
+          await this.refresh().catch(() => {})
+          await this.reconcile()
+        }
+      }).catch(() => {}).finally(() => {
+        if (!this.shutdown.signal.aborted) this.scheduleRetry()
+      })
+    }, 5000)
   }
 
   private async replace(channel: Channel, credentials?: WeixinCredentials | QQCredentials, signal?: AbortSignal, renew = false) {
+    await this.exclusive(channel, () => this.replaceCredential(channel, credentials, signal, renew))
+    delete this.blockedCredential[channel]
+    await this.setEnabled(channel, Boolean(credentials))
+    if (credentials) await this.autoStart(channel)
+  }
+
+  private async replaceCredential(channel: Channel, credentials?: WeixinCredentials | QQCredentials, signal?: AbortSignal, renew = false) {
     if (credentials) await this.requireCredentialStorage()
     const route = this.routes[channel]
     await route.stop()
@@ -487,7 +564,7 @@ class Bridge {
           data.context = data.cursor = ''
         } else {
           state[channel] = { ...emptyChannel(), credential: key, chatMode: data.chatMode,
-            bot: channel === 'qq' && credentials ? data.bot : '',
+            bot: credentials ? data.bot : '',
             peer: credentials && 'owner' in credentials ? credentials.owner : '' }
           if (channel === 'qq' && data.qqSettings?.sandbox) qqSettings(state.qq).sandbox = true
         }
@@ -544,7 +621,7 @@ class Bridge {
         }
       }
       await this.replace('weixin', credentials, signal, renew)
-      this.qr = { status: '微信已绑定。请选择此渠道使用的 Orca Bot，然后点击「启动」连接。' }
+      this.qr = { status: '微信已绑定，选定 Bot 后自动连接。' }
     }).catch(error => {
       this.qr = { status: signal.aborted ? '' : error instanceof CredentialMissing
         ? '读不到原凭据，请先解除绑定后重新绑定。'
