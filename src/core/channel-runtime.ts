@@ -1,5 +1,5 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { Channel, ChannelStatus, TurnState } from '../protocol.ts'
 import { WeixinClient, WeixinExpired, type WeixinCredentials } from '../channels/weixin/client.ts'
@@ -16,6 +16,7 @@ import type { QQCredentials } from '../channels/qq/token.ts'
 import { Dispatcher, waitForFinal } from './dispatcher.ts'
 import { Outbox, queueJob, UncertainDelivery } from './outbound-rpc.ts'
 import { QUEUE_LIMIT, rememberDone, type InboxItem, type Inbound, type Job, type State, type StateStore } from './persistence.ts'
+import { outboundDirectory, outboundFile } from './media.ts'
 import type { BotRuntime } from './bot-runtime.ts'
 
 type Connection = ChannelStatus['connection']
@@ -49,7 +50,7 @@ export class ChannelRuntime {
         if (status === 'sent') this.lastSent = Date.now()
         else if (status) this.error(status === 'uncertain' ? 'delivery_uncertain' : 'delivery_failed')
         this.changed()
-      })
+      }, outboundDirectory(directory))
   }
 
   get data() { return this.store.read()[this.channel] }
@@ -335,7 +336,8 @@ export class ChannelRuntime {
       }
       const missed = event.media.length - attachments.length
       const prompt = operation?.prompt ?? [
-        '此消息来自已配对的 IM。请在本轮直接回复正文。附带本地文件时，使用 [IM_FILE:/绝对路径] 标签。',
+        '此消息来自已配对的 IM。请在本轮直接回复正文。',
+        `附带本地文件时，先放到 ${outboundDirectory(this.directory)}，再使用 [IM_FILE:/绝对路径] 标签。`,
         restricted ? this.identity(event) : '',
         event.text.replace(/^\/now\s+/, ''), ...attachments.map(path => `收到的本地附件：${path}`),
         missed ? `有 ${missed} 个附件下载失败。` : ''
@@ -351,23 +353,30 @@ export class ChannelRuntime {
           })
           operation = saved
         },
-        acknowledged: () => this.store.update(state => {
+        acknowledged: requestId => this.store.update(state => {
           const record = state[this.channel].inbox.find(row => row.event.id === event.id)
           if (!record?.operation) throw new Error('Queued event unavailable')
-          record.operation.acknowledged = true
+          record.operation.requestId = requestId
         })
       }), state => {
         this.state = state
         this.changed()
       })
       const files: string[] = []
-      const text = final.text.replace(/\[IM_FILE:([^\]\r\n]{1,4096})\]/g, (_, path: string) => {
-        if (!isAbsolute(path)) return _
-        const location = relative(this.directory, path)
-        const outside = location === '..' || location.startsWith('..' + sep) || isAbsolute(location)
-        if (outside && files.length < 4 && !files.includes(path)) files.push(path)
-        return ''
-      }).trim()
+      const tags = /\[IM_FILE:([^\]\r\n]{1,4096})\]/g
+      const seen = new Set<string>()
+      for (const [, path] of final.text.matchAll(tags)) {
+        if (files.length === 4) break
+        try {
+          const canonical = await outboundFile(path, outboundDirectory(this.directory), signal)
+          if (!seen.has(canonical)) files.push(path)
+          seen.add(canonical)
+        } catch {
+          signal.throwIfAborted()
+          this.error('attachment_path_refused')
+        }
+      }
+      const text = final.text.replace(tags, '').trim()
       await this.finish(event, text, files)
     } catch {
       if (!signal.aborted) {
@@ -507,7 +516,7 @@ export class ChannelRuntime {
     if (active?.wx) {
       try {
         await sendWeixinPart(active.wx, job, signal, () => this.data.context, value =>
-          this.store.update(state => { if (state.weixin.context === value) state.weixin.context = '' }))
+          this.store.update(state => { if (state.weixin.context === value) state.weixin.context = '' }), undefined, outboundDirectory(this.directory))
       } catch (error) {
         if (error instanceof WeixinExpired) this.expire(active)
         if ((error as Error)?.name === 'TimeoutError' || error instanceof TypeError) throw new UncertainDelivery()
@@ -527,7 +536,7 @@ export class ChannelRuntime {
         const anchors = data.replies.filter(reply => reply.group === job.group &&
           (reply.peer ? reply.peer === (job.author ?? job.peer) : !job.author))
         return reserveReply(anchors, job.replyId)
-      }), undefined, authorize)
+      }), undefined, authorize, outboundDirectory(this.directory))
     } catch (error) {
       if (error instanceof QQMessageUncertain || error instanceof TypeError || (error as Error)?.name === 'TimeoutError' ||
           (error instanceof QQApiError && (error.status >= 500 || (error.status === 200 && !error.code)))) throw new UncertainDelivery()

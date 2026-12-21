@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { OutboundRpc, Outbox, parseRequest, queueJob, rpcRequest } from '../src/core/outbound-rpc.ts'
-import { emptyState, QUEUE_LIMIT, recoverChannel, saveState, StateStore } from '../src/core/persistence.ts'
+import { emptyState, privateDirectory, QUEUE_LIMIT, recoverChannel, saveState, StateStore } from '../src/core/persistence.ts'
 
 const directories: string[] = []
 async function temp() {
@@ -13,6 +13,36 @@ async function temp() {
 }
 afterEach(async () => {
   await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true })))
+})
+
+test('file sends through the local RPC queue only files inside outbox', async () => {
+  const dir = await temp()
+  const path = join(dir, 'worker.sock')
+  const directory = join(dir, 'outbox')
+  await privateDirectory(directory)
+  const valid = join(directory, 'report.txt')
+  const outside = join(dir, 'private.txt')
+  await writeFile(valid, 'report')
+  await writeFile(outside, 'private')
+  await symlink(dir, join(directory, 'escape'), 'junction')
+  const state = emptyState()
+  Object.assign(state.weixin, { enabled: true, outboundAllowed: true, peer: 'owner' })
+  const store = new StateStore(join(dir, 'state.json'), state)
+  const queue = new Outbox(store, 'weixin', () => 1, vi.fn(), vi.fn(), directory)
+  const server = new OutboundRpc(path, async request => request.command === 'send'
+    ? queue.accept(request) : { ok: false, error: 'invalid_request' })
+  await server.start()
+  try {
+    const send = (file: string) => rpcRequest(path,
+      { command: 'send', channel: 'weixin', peer: 'owner', text: '', filePaths: [file] })
+    await expect(send(valid)).resolves.toMatchObject({ ok: true, result: { status: 'queued' } })
+    for (const invalid of [outside, join(directory, 'escape', 'private.txt')]) {
+      await expect(send(invalid)).resolves.toEqual({ ok: false, error: 'invalid_attachment' })
+    }
+    expect(store.read().weixin.outbox.map(job => job.files)).toEqual([[valid]])
+  } finally {
+    await server.stop()
+  }
 })
 
 test('RPC uses a private socket, rejects a second worker, and admits sends into a persistent bounded queue', async () => {
@@ -62,13 +92,13 @@ test('durable recovery keeps pending work, resumes iLink at its next part, and j
     draft.weixin.cursor = 'cursor-1'
     draft.weixin.inbox = [{ bot: 'test', event: {
       id: 'inbound', at: 0, peer: 'wx-owner', text: 'pending turn', media: []
-    }, operation: { id: 'operation', sessionId: 'chat', fence: 1, prompt: 'pending turn', acknowledged: true } }]
+    }, operation: { id: 'operation', sessionId: 'chat', prompt: 'pending turn', requestId: 'request-id' } }]
     draft.qq.outbox = [qq, pendingQQ]
   })
   const resumed = await StateStore.open(path)
   await resumed.update(draft => { recoverChannel(draft, 'weixin'); recoverChannel(draft, 'qq') })
   expect(resumed.read().weixin).toMatchObject({
-    cursor: 'cursor-1', seen: [], inbox: [{ operation: { id: 'operation', acknowledged: true } }], outbox: [wx]
+    cursor: 'cursor-1', seen: [], inbox: [{ operation: { id: 'operation', requestId: 'request-id' } }], outbox: [wx]
   })
   expect(resumed.read().qq).toMatchObject({ outbox: [pendingQQ], receipts: [{ id: qq.id, result: 'uncertain' }] })
   const send = vi.fn().mockResolvedValue(undefined)

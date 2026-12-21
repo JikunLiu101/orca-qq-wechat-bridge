@@ -1,11 +1,11 @@
-# QQ & WeChat Bridge
+# QQ & WeChat Bridge (Unofficial)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-dark.jpg">
   <img alt="QQ & WeChat Bridge" src="docs/images/cover-light.jpg" width="100%">
 </picture>
 
-在微信和 QQ 中与本机 Orca Bot 对话。两个渠道可以分别选择 Bot，也可以单独启动或停止。
+在微信和 QQ 中与本机 Orca Bot 对话。两个渠道可以分别选择 Bot，也可以单独启动或停止。这是连接微信 iLink 和 QQ Bot 的非官方第三方插件，与 Orca 或腾讯无隶属关系，也未获其背书。
 
 「主聊天」沿用所选 Bot 的桌面对话。「独立会话」单独保存对话记录，切回后可继续之前的对话。
 
@@ -39,9 +39,11 @@ orca-ide plugin dev load . --environment local --json
 
 插件设置中可分别开启微信和 QQ 的自动连接。QQ 停止且未配对时可切换沙箱环境。
 
+桥接使用本机公开的 Orca CLI。请确保安装了支持 `bot list`、`bot chats` 和 `agent launch/send/wait/read` 的 `orca-ide` 或 `orca`；若 Orca 进程的 PATH 找不到它，可在启动 Orca 前将 `ORCA_CLI_COMMAND` 设为 CLI 可执行文件路径。桥接在一轮成功完成后才转发回复；如果 Orca 无法确认该轮、回复缺少请求标记，或插件重启前未能保存发送回执，该消息不会转发或自动重发。
+
 ## 本机命令
 
-命令行工具需要 Node.js 22.18 或更高版本。以下示例使用 Linux 安装路径。Windows 命令见 [Windows 使用说明](WINDOWS.md)。
+命令行工具需要 Node.js 22.18 或更高版本。打开插件面板的「本机命令」区，点击「安装本机命令」才会安装。Linux 和 macOS 的入口为 `~/.local/bin/orca-im-bridge`，配套文件位于 `~/.local/share/orca-im-plugin`。可在同一区域卸载；卸载会保留用户修改过的文件和插件状态。Windows 命令见 [Windows 使用说明](WINDOWS.md)。
 
 ```bash
 ~/.local/bin/orca-im-bridge health
@@ -52,7 +54,7 @@ orca-ide plugin dev load . --environment local --json
 
 ```bash
 ~/.local/bin/orca-im-bridge send weixin owner --text '周报已生成'
-~/.local/bin/orca-im-bridge send qq owner --text-file ./message.md --file ./example.png --wait 2000
+~/.local/bin/orca-im-bridge send qq owner --text-file ./message.md --file "$HOME/.local/state/orca-im-plugin/outbox/example.png" --wait 2000
 ~/.local/bin/orca-im-bridge receipt qq '<job-id>'
 ```
 
@@ -60,7 +62,7 @@ orca-ide plugin dev load . --environment local --json
 
 QQ 代发使用最近一条有效的已配对私聊消息。插件将回复窗口设为 55 分钟，每条私聊消息最多回复 4 次。
 
-上传的附件须为当前用户拥有的普通文件。微信单个文件上限为 20 MiB，QQ 默认为 3,700,000 字节。
+出站附件须先放到面板显示的 `outbox` 目录中（Linux/macOS 默认为 `~/.local/state/orca-im-plugin/outbox`，Windows 默认为 `%LOCALAPPDATA%\OrcaIMBridge\outbox`）。终端的 `--file` 和 Bot 的 `[IM_FILE:/绝对路径]` 都只接受该目录中的文件。附件须为当前用户拥有的普通文件。微信单个文件上限为 20 MiB，QQ 默认为 3,700,000 字节。
 
 ## 开发
 
@@ -74,6 +76,8 @@ npm run typecheck
 npm test
 orca-ide plugin validate .
 ```
+
+迁移前的私有 RPC 实现仅归档在 [archive/bot-runtime-private-rpc.ts](archive/bot-runtime-private-rpc.ts)，不参与编译。
 
 ## 许可证
 

@@ -19,8 +19,8 @@ export async function downloadWeixin(media: Media, signal: AbortSignal, fetcher 
   return media.key ? aesDecrypt(response, parseAesKey(media.key)) : response
 }
 
-export async function uploadWeixin(client: WeixinClient, peer: string, path: string, signal: AbortSignal) {
-  const { data, name } = await readAttachment(path, MAX_MEDIA, signal)
+export async function uploadWeixin(client: WeixinClient, peer: string, path: string, signal: AbortSignal, directory?: string) {
+  const { data, name } = await readAttachment(path, MAX_MEDIA, signal, directory)
   const ext = extname(name).toLowerCase()
   const type = ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext) ? 1
     : ['.mp4', '.mov', '.webm'].includes(ext) ? 2 : 3

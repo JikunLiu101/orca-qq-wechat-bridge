@@ -5,6 +5,12 @@ repo="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 data="$HOME/.local/share/orca-im-plugin"
 entry="$HOME/.local/bin/orca-im-bridge"
 
+operation=${1:-}
+if [ "$#" -gt 1 ] || { [ -n "$operation" ] && [ "$operation" != --uninstall ]; }; then
+  printf '%s\n' 'Usage: install-wrapper [--uninstall]' >&2
+  exit 1
+fi
+
 managed_entry() {
   [ ! -L "$entry" ] && [ -f "$entry" ] && {
     [ "$(sed -n '2{p;q;}' "$entry")" = '# Managed by Orca IM Bridge' ] ||
@@ -13,8 +19,16 @@ managed_entry() {
   }
 }
 
+for directory in "$HOME/.local" "$HOME/.local/bin" "$HOME/.local/share" "$data" \
+    "$data/src" "$data/src/core" "$data/src/channels" "$data/src/channels/qq" "$data/vendor" "$data/vendor/licenses"; do
+  if [ -L "$directory" ] || { [ -e "$directory" ] && [ ! -d "$directory" ]; }; then
+    printf '%s\n' "Cannot manage orca-im-bridge: expected a real directory at $directory." >&2
+    exit 1
+  fi
+done
+
 if { [ -e "$entry" ] || [ -L "$entry" ]; } && ! managed_entry; then
-  printf '%s\n' "Cannot install orca-im-bridge: unrelated file or link already exists at $entry." >&2
+  printf '%s\n' "Cannot manage orca-im-bridge: unrelated file or link already exists at $entry." >&2
   exit 1
 fi
 
@@ -53,14 +67,33 @@ copy_if_changed() {
   temporary=
 }
 
-mkdir -p "$data/src/core" "$data/src/channels/qq" "$data/vendor/licenses" "$HOME/.local/bin"
-copy_if_changed "$repo/scripts/cli-package.json" "$data/package.json" 0644
-copy_if_changed "$repo/vendor/proper-lockfile.mjs" "$data/vendor/proper-lockfile.mjs" 0644
-copy_if_changed "$repo/THIRD-PARTY-NOTICES" "$data/THIRD-PARTY-NOTICES" 0644
-for path in vendor/licenses/graceful-fs-BlueOak-1.0.0.txt vendor/licenses/proper-lockfile-MIT.txt vendor/licenses/retry-MIT.txt vendor/licenses/signal-exit-ISC.txt; do
-  copy_if_changed "$repo/$path" "$data/$path" 0644
+manage_file() {
+  if [ "$operation" = --uninstall ]; then
+    if [ ! -L "$2" ] && [ -f "$2" ] && cmp -s "$1" "$2"; then
+      rm -f "$2"
+    fi
+  else
+    copy_if_changed "$1" "$2" 0644
+  fi
+}
+
+if [ "$operation" != --uninstall ]; then
+  mkdir -p "$data/src/core" "$data/src/channels/qq" "$data/vendor/licenses" "$HOME/.local/bin"
+fi
+manage_file "$repo/scripts/cli-package.json" "$data/package.json"
+for path in THIRD-PARTY-NOTICES vendor/proper-lockfile.mjs \
+    vendor/licenses/graceful-fs-BlueOak-1.0.0.txt vendor/licenses/proper-lockfile-MIT.txt \
+    vendor/licenses/retry-MIT.txt vendor/licenses/signal-exit-ISC.txt \
+    src/core/outbound-rpc.ts src/core/persistence.ts src/core/platform.ts src/core/media.ts \
+    src/channels/qq/policy.ts src/channels/qq/access.ts src/cli.ts; do
+  manage_file "$repo/$path" "$data/$path"
 done
-for path in src/core/outbound-rpc.ts src/core/persistence.ts src/core/platform.ts src/channels/qq/policy.ts src/channels/qq/access.ts src/cli.ts; do
-  copy_if_changed "$repo/$path" "$data/$path" 0644
-done
-copy_if_changed "$repo/bin/orca-im-bridge" "$entry" 0755
+if [ "$operation" = --uninstall ]; then
+  if managed_entry; then rm -f "$entry"; fi
+  for directory in "$data/src/core" "$data/src/channels/qq" "$data/src/channels" "$data/src" \
+      "$data/vendor/licenses" "$data/vendor" "$data"; do
+    rmdir "$directory" 2>/dev/null || :
+  done
+else
+  copy_if_changed "$repo/bin/orca-im-bridge" "$entry" 0755
+fi

@@ -5,6 +5,7 @@ import { lstatSync, unlinkSync } from 'node:fs'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { dirname, isAbsolute } from 'node:path'
 import type { Channel } from '../protocol.ts'
+import { outboundDirectory, outboundFile } from './media.ts'
 import { nextMsgSeq } from '../channels/qq/policy.ts'
 import { onWindows, guardAddress, pipeAddress, secureWindowsPipe } from './platform.ts'
 import { loadState, saveState, privateDirectory, QUEUE_LIMIT, type Job, type StateStore } from './persistence.ts'
@@ -251,18 +252,25 @@ export class Outbox {
   private countParts: (job: Job) => number
   private sendPart: (job: Job, signal: AbortSignal) => Promise<void>
   private changed: (status?: 'sent' | 'failed' | 'uncertain') => void
+  private directory: string
 
   constructor(store: StateStore, channel: Channel,
     countParts: (job: Job) => number, sendPart: (job: Job, signal: AbortSignal) => Promise<void>,
-    changed: (status?: 'sent' | 'failed' | 'uncertain') => void) {
+    changed: (status?: 'sent' | 'failed' | 'uncertain') => void, directory = outboundDirectory()) {
     this.store = store
     this.channel = channel
     this.countParts = countParts
     this.sendPart = sendPart
     this.changed = changed
+    this.directory = directory
   }
 
   async accept(request: Extract<Request, { command: 'send' }>): Promise<Response> {
+    try {
+      await Promise.all(request.filePaths.map(path => outboundFile(path, this.directory, this.signal)))
+    } catch {
+      return { ok: false, error: 'invalid_attachment' }
+    }
     const result = await this.store.update(state => {
       const data = state[this.channel]
       if (!data.enabled || !data.peer || !data.outboundAllowed) return { ok: false, error: 'destination_not_allowed' } as const

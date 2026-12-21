@@ -13,11 +13,11 @@ export const qqParts = (job: Job) => chunks(job.text, 1800).length + job.files.l
 export class QQMessageUncertain extends Error {}
 
 export async function sendQQPart(client: QQClient, job: Job, signal: AbortSignal,
-  reserve: () => Promise<Reply>, maxBytes?: number, authorize = () => {}) {
+  reserve: () => Promise<Reply>, maxBytes?: number, authorize = () => {}, directory?: string) {
   if (!OPEN_ID.test(job.peer) || (job.group && job.group !== job.peer)) throw new Error('QQ destination refused')
   const parts = chunks(job.text, 1800)
   const part = job.next < parts.length ? { msg_type: 0, content: parts[job.next] }
-    : await uploadQQ(client, job.peer, job.files[job.next - parts.length], signal, maxBytes, job.group, authorize)
+    : await uploadQQ(client, job.peer, job.files[job.next - parts.length], signal, maxBytes, job.group, authorize, directory)
   let reply: Reply | undefined
   try {
     reply = await reserve()

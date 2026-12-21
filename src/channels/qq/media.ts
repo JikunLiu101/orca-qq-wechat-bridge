@@ -12,8 +12,8 @@ export function downloadQQ(media: Media, signal: AbortSignal, fetcher = fetch) {
 }
 
 export async function uploadQQ(client: QQClient, peer: string, path: string, signal: AbortSignal,
-  max = DEFAULT_UPLOAD_BYTES, group?: string, authorize?: () => void) {
-  const { data, name } = await readAttachment(path, max, signal)
+  max = DEFAULT_UPLOAD_BYTES, group?: string, authorize?: () => void, directory?: string) {
+  const { data, name } = await readAttachment(path, max, signal, directory)
   const ext = extname(name).toLowerCase()
   const fileType = ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext) ? 1
     : ['.mp4', '.mov'].includes(ext) ? 2 : ['.silk', '.wav', '.mp3'].includes(ext) ? 3 : 4

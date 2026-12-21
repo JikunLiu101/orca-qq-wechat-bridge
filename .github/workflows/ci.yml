@@ -1,0 +1,50 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['24']
+        include:
+          - os: ubuntu-latest
+            node: '22'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Orca plugin API types
+        uses: actions/checkout@v4
+        with:
+          repository: stablyai/orca
+          ref: be7fd3666532d39bb58b0dc59d0b5c0dd1e39e1e # v1.4.313
+          sparse-checkout: resources/plugins
+          path: .orca/upstream
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Prepare Orca plugin API types
+        shell: bash
+        run: |
+          mkdir -p .orca/types
+          cp .orca/upstream/resources/plugins/{declarative,types}/*.d.ts .orca/types/
+      - run: npm run typecheck
+      - run: npm test
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        run: npm run build:runtime && git diff --exit-code -- vendor
+  panel-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save playwright
+      - run: npx playwright install chromium
+      - run: node scripts/verify-panel-ui.mjs

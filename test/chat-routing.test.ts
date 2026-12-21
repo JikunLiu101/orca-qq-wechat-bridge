@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -9,11 +9,14 @@ import { WeixinTransport } from '../src/channels/weixin/transport.ts'
 import * as weixinSend from '../src/channels/weixin/send.ts'
 import { BotRuntime } from '../src/core/bot-runtime.ts'
 import { ChannelRuntime } from '../src/core/channel-runtime.ts'
-import { emptyState, saveState, StateStore } from '../src/core/persistence.ts'
+import { emptyState, privateDirectory, saveState, StateStore } from '../src/core/persistence.ts'
 
 test('switches one channel back to its saved chat and returns shared Home Chat replies to their own channels', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'im-chat-routing-'))
   const path = join(directory, 'state.json')
+  const outbox = join(directory, 'outbox')
+  const attachment = join(outbox, 'public.txt')
+  const privateFile = join(directory, 'private.txt')
   const old = emptyState()
   old.weixin.bot = old.qq.bot = 'bot'
   old.weixin.credential = old.weixin.peer = 'wx'
@@ -30,41 +33,50 @@ test('switches one channel back to its saved chat and returns shared Home Chat r
 
   const requests: { session: string; input: string }[] = []
   let releaseHomeReplies = false
-  const rpc = vi.fn(async (method: string, args?: any) => {
-    if (method === 'bots.list') return {
-      bots: [{ id: 'bot', name: 'Test Bot', agent: 'codex', chatSessionId: 'home' }]
+  const run = vi.fn(async ([group, command, ...args]: string[]) => {
+    if (group === 'bot' && command === 'list') return {
+      bots: [{ id: 'bot', name: 'Test Bot', agent: 'codex' }]
     }
-    if (method === 'worktree.ps') return {
+    if (group === 'worktree') return {
       worktrees: [{ botHome: true, bot: 'Test Bot', worktreeId: 'test-tree' }]
     }
-    if (method === 'bots.chats') return {
-      chats: [{ id: 'home', home: true }, { id: 'wx-chat' }, { id: 'qq-chat' }]
+    if (group === 'bot' && command === 'chats') return {
+      bot: 'Test Bot', chats: [{ id: 'home', home: true }, { id: 'wx-chat' }, { id: 'qq-chat' }]
     }
-    if (method === 'agent.show') return { kind: 'chat', orcaSessionId: args.id.split(':')[1] }
-    if (method === 'agentSession.send') {
-      requests.push({ session: args.envelope.sessionId, input: args.body.blocks[0].text })
-      expect(args.delivery).toBe('queue-if-active')
-      return { ok: true, value: { clientMessageId: args.envelope.clientOperationId } }
+    if (command === 'show') {
+      const id = args[0].split(':')[1]
+      return { kind: 'chat', orcaSessionId: id,
+        places: [{ kind: 'chat', orcaSessionId: id, worktreeId: 'test-tree', hostId: 'local' }] }
     }
-    if (method !== 'agentSession.history') throw new Error(`Unexpected Runtime method: ${method}`)
-    const items = requests.flatMap(({ session, input }, index) => {
-      if (session !== args.sessionId) return []
-      const state = session !== 'home' || releaseHomeReplies ? 'completed' : 'running'
-      const turnId = `turn-${index}`
-      return [
-        { itemId: `user-${index}`, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: input }] } },
-        { itemId: turnId, body: { kind: 'turn', userItemId: `user-${index}`, state, outcome: 'success' } },
-        { itemId: `answer-${index}`, sequence: index, turnScope: { turnItemId: turnId },
-          body: { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: `Reply to ${input.split('\n').at(-1)}` }] } }
-      ]
+    if (command === 'send') {
+      const session = args[1].split(':')[1]
+      requests.push({ session, input: args[3] })
+      return { status: 'accepted',
+        receipt: { kind: 'chat', orcaSessionId: session, requestId: 'request-' + (requests.length - 1) } }
+    }
+    if (command === 'wait') {
+      const requestId = args[0]
+      const session = requests[Number(requestId.split('-')[1])].session
+      if (session === 'home' && !releaseHomeReplies) {
+        await delay(5)
+        return { requestId, status: 'timed_out' }
+      }
+      return { requestId, orcaSessionId: session, status: 'done', turn: 'own', outcome: 'success' }
+    }
+    if (command !== 'read') throw new Error(`Unexpected CLI command: ${command}`)
+    const id = args[0].split(':')[1]
+    const entry = (role: string, text: string) => ({ kind: 'message', role, text })
+    const entries = requests.flatMap(({ session, input }) => {
+      if (session !== id) return []
+      const mark = input.match(/\[Orca IM [^\]]+\]/)![0]
+      const message = input.split('\n').at(-1)
+      const tags = message === 'wx-attachments' ? `\n[IM_FILE:${attachment}][IM_FILE:${privateFile}]` : ''
+      return [entry('user', input), entry('assistant', `${mark}\nReply to ${message}${tags}`)]
     })
-    return { ok: true, page: { sessionId: args.sessionId, fence: 1, items: [
-      ...items,
-      { itemId: 'unrelated', turnScope: { turnItemId: 'local-manual-turn' },
-        body: { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: 'Private manual reply' }] } }
-    ] } }
+    return { kind: 'chat', orcaSessionId: id, entries: [...entries,
+      entry('user', 'Manual prompt'), entry('assistant', 'Private manual reply')] }
   })
-  const runtime = new BotRuntime(rpc, () => delay(5))
+  const runtime = new BotRuntime(run)
   const wx = new ChannelRuntime('weixin', store, runtime, directory, () => {})
   const qq = new ChannelRuntime('qq', store, runtime, directory, () => {})
   vi.spyOn(WeixinTransport.prototype, 'run').mockResolvedValue(undefined)
@@ -103,7 +115,16 @@ test('switches one channel back to its saved chat and returns shared Home Chat r
     const reopened = await StateStore.open(path)
     expect(reopened.read().chats).toEqual(old.chats)
     expect([reopened.read().weixin.chatMode, reopened.read().qq.chatMode]).toEqual(['home', 'independent'])
-    expect(rpc.mock.calls.some(([method]) => method === 'agent.launch')).toBe(false)
+    expect(run.mock.calls.some(([args]) => args[1] === 'launch')).toBe(false)
+
+    await privateDirectory(outbox)
+    await writeFile(attachment, 'public')
+    await writeFile(privateFile, 'private')
+    await wx.admit([event('wx-attachments', 'wx')])
+    await vi.waitFor(() => expect(store.read().weixin.receipts).toHaveLength(3))
+    const attachmentParts = wxSent.mock.calls.slice(2).map(([, job]) => job)
+    expect(attachmentParts).toHaveLength(2)
+    expect(attachmentParts[1]).toMatchObject({ text: 'Reply to wx-attachments', files: [attachment] })
   } finally {
     await Promise.all([wx.stop(), qq.stop()])
     vi.restoreAllMocks()
@@ -112,13 +133,13 @@ test('switches one channel back to its saved chat and returns shared Home Chat r
 })
 
 test('a missing or mismatched Home Chat cannot launch a substitute', async () => {
-  const call = vi.fn(async () => ({ chats: [{ id: 'stale-home', home: false }, { id: 'current-home', home: true }] }))
-  const runtime = new BotRuntime(call)
+  const run = vi.fn()
+    .mockResolvedValueOnce({ bot: 'Test Bot', chats: [] })
+    .mockResolvedValueOnce({ bot: 'Test Bot', chats: [{ id: 'current-home', home: true }] })
+  const runtime = new BotRuntime(run)
   const bot = { id: 'bot', name: 'Test Bot', agent: 'codex', worktree: 'test-tree' }
   const signal = new AbortController().signal
   await expect(runtime.homeChat(bot, undefined, signal)).rejects.toThrow('Home Chat unavailable')
-  await expect(runtime.homeChat({ ...bot, homeChat: 'stale-home' }, undefined, signal))
-    .rejects.toThrow('ownership unverified')
-  expect(call).toHaveBeenCalledTimes(1)
-  expect(call).toHaveBeenCalledWith('bots.chats', { botId: 'bot', all: true }, signal)
+  await expect(runtime.homeChat(bot, 'stale-home', signal)).rejects.toThrow('ownership unverified')
+  expect(run.mock.calls).toEqual(Array.from({ length: 2 }, () => [['bot', 'chats', '--bot', 'Test Bot'], signal]))
 })

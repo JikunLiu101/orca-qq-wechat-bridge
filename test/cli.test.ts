@@ -33,6 +33,7 @@ test('reads UTF-8 markdown files and both stdin forms without trimming', async (
 test.each([
   [['--text', 'x', '--text-file', '-'], /one --text or --text-file/],
   [['--text-file'], /Missing value for --text-file/],
+  [['--file', 'outbox/../secret.txt'], /cannot include/],
   [['--wait', '-1'], /whole number/],
   [['--wait', '0.5'], /whole number/],
   [['--wait', 'abc'], /whole number/],

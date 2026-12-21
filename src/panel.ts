@@ -13,7 +13,9 @@ const labels = {
 }
 const messages: Record<string, string> = {
   configure: 'QQ 配置失败，请核对 AppID、AppSecret、网络以及 Orca 的系统密钥环。',
-  refresh: '无法读取本机 Bot 列表，请检查 Orca Runtime。',
+  refresh: '无法读取本机 Bot 列表，请检查 Orca CLI。',
+  wrapperInstall: '本机命令安装失败，请检查安装位置是否已有同名文件，以及目录权限。',
+  wrapperUninstall: '本机命令卸载失败，请检查安装位置是否存在非插件管理的入口或链接。',
   start: '无法启动，请核对 Bot 选择、频道绑定和系统密钥环。',
   verify: '验证码提交失败，请核对微信显示的数字。'
 }
@@ -97,6 +99,9 @@ async function action(name: string, channel?: Channel, data?: Record<string, str
       { timeoutMs: 45_000 }) as Result
     if (!result.ok) throw new Error(result.error)
     acceptSnapshot(result.snapshot)
+    if (name === 'wrapperInstall' || name === 'wrapperUninstall') {
+      syncToast('wrapper', name === 'wrapperInstall' ? '本机命令已安装。' : '本机命令已卸载；已保留用户文件和数据。')
+    }
   } catch (error) {
     if (error instanceof Error && error.message === 'credential_missing') {
       showError('读不到当前插件的已有凭据，请解除绑定后重新绑定。')
@@ -229,18 +234,25 @@ function render() {
   const { runtime, protection, socket, channels: states, qr, qqQr, pairingCode } = snapshot
   const hasKeyring = protection !== 'unavailable'
   button('#refresh').disabled = busy
+  button('#wrapper-install').disabled = button('#wrapper-uninstall').disabled = busy
+  get('#local-command-paths').replaceChildren(...snapshot.localCommand.paths.map(path => {
+    const row = document.createElement('li')
+    const code = document.createElement('code')
+    code.textContent = path
+    row.append(code)
+    return row
+  }))
+  get('#outbox-path').textContent = snapshot.localCommand.outbox
   get('#keyring-warning').hidden = hasKeyring
   get('#linux-credential-warning').hidden = protection !== 'linux-local-file' && !snapshot.fallbackSaved
   const unlockRequired = Object.values(states).some(state => state.lastError?.code === 'saved_credential_unlock_required')
   const credentialMissing = Object.values(states).some(state => state.lastError?.code === 'saved_credential_missing')
   get('#keyring-unlock').hidden = !unlockRequired
   get('#credential-missing').hidden = !credentialMissing
-  get('#cli-warning').hidden = !snapshot.cliInstallFailed
   for (const [id, visible] of [
     ['keyring-warning', !hasKeyring],
     ['linux-credential-warning', protection === 'linux-local-file' || snapshot.fallbackSaved],
-    ['keyring-unlock', unlockRequired], ['credential-missing', credentialMissing],
-    ['cli-warning', snapshot.cliInstallFailed]
+    ['keyring-unlock', unlockRequired], ['credential-missing', credentialMissing]
   ] as const) {
     const element = get(`#${id}`)
     syncToast(id, visible ? element.textContent ?? '' : '', id === 'linux-credential-warning' ? 'info' : 'warning')
@@ -362,6 +374,8 @@ button('#qq-group-revoke').onclick = () => void action('memberRevoke', 'qq', {
 
 button('#retry').onclick = () => void action('snapshot')
 button('#refresh').onclick = () => void action('refresh')
+button('#wrapper-install').onclick = () => void action('wrapperInstall')
+button('#wrapper-uninstall').onclick = () => void action('wrapperUninstall')
 button('#generate').onclick = () => void action('generate', 'weixin')
 button('#cancel-qr').onclick = () => void action('cancel', 'weixin')
 qqGenerate.onclick = () => void action('generate', 'qq')

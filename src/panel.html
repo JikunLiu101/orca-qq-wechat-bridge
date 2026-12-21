@@ -269,7 +269,6 @@
     <p id="keyring-unlock" class="notice" hidden>现有凭据需要解锁 Orca 的系统密钥环，然后再启动频道。</p>
     <p id="credential-missing" class="notice" hidden>读不到当前插件的已有凭据，请解除绑定后重新绑定。</p>
     <p id="keyring-warning" class="notice" hidden>Orca 的系统密钥环不可用，无法保存频道凭据。</p>
-    <p id="cli-warning" class="notice" role="status" hidden>无法安装或更新本机命令 orca-im-bridge。请查看插件日志中的冲突路径或权限错误。</p>
 
     <section id="weixin" class="channel" aria-labelledby="weixin-title">
       <header class="channel-header">
@@ -355,6 +354,16 @@
       </details>
     </section>
 
+    <section class="fields" aria-labelledby="local-command-title">
+      <h2 id="local-command-title">本机命令</h2>
+      <p class="status">需要从终端发送消息时，可手动安装。安装位置：</p>
+      <ul id="local-command-paths"></ul>
+      <p class="status">出站附件请先放到 <code id="outbox-path"></code>。</p>
+      <div class="diagnostic-row">
+        <button id="wrapper-install">安装本机命令</button>
+        <button id="wrapper-uninstall" class="quiet">卸载本机命令</button>
+      </div>
+    </section>
     <div class="diagnostic-row">
       <details id="diagnostics-details">
         <summary>诊断信息</summary>

@@ -1,7 +1,32 @@
 import { constants } from 'node:fs'
-import { open, realpath } from 'node:fs/promises'
-import { basename, isAbsolute, resolve } from 'node:path'
-import { onWindows, windowsOwned } from './platform.ts'
+import { lstat, open, realpath } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { dataDirectory, onWindows, windowsOwned } from './platform.ts'
+
+export const outboundDirectory = (stateDir = dataDirectory()) => join(stateDir, 'outbox')
+
+function inside(directory: string, path: string) {
+  const child = relative(directory, path)
+  return Boolean(child && !isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep))
+}
+
+export async function outboundFile(path: string, directory: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  if (!isAbsolute(path) || path.split(onWindows ? /[\\/]/ : '/').includes('..') || !inside(directory, path) ||
+      (onWindows && (!/^[A-Za-z]:[\\/]/.test(path) || path.slice(2).includes(':')))) {
+    throw new Error('Attachment must be inside the outbound directory')
+  }
+  const info = await lstat(directory)
+  if (!info.isDirectory() || (!onWindows && (info.uid !== process.getuid?.() || (info.mode & 0o077)))) {
+    throw new Error('Outbound directory must be private')
+  }
+  const [root, file] = await Promise.all([realpath(directory), realpath(path)])
+  if (!inside(root, file) || !(await lstat(file)).isFile()) {
+    throw new Error('Attachment must be a regular file inside the outbound directory')
+  }
+  signal?.throwIfAborted()
+  return file
+}
 
 export function serviceUrl(raw: string, hosts: readonly string[], protocol = 'https:'): URL {
   const url = new URL(raw)
@@ -41,22 +66,21 @@ export async function download(url: URL, max: number, signal: AbortSignal, fetch
   return limitedBody(response, max)
 }
 
-export async function readAttachment(path: string, max: number, signal: AbortSignal) {
-  if (!isAbsolute(path)) throw new Error('Attachment path must be absolute')
-  signal.throwIfAborted()
-  if (onWindows) {
-    const canonical = resolve(path)
-    if (!/^[A-Za-z]:[\\\\/]/.test(canonical) || canonical.slice(2).includes(':') ||
-        (await realpath(canonical)).toLowerCase() !== canonical.toLowerCase() || !await windowsOwned(canonical)) {
-      throw new Error('Attachment must be a user-owned regular file')
-    }
-    path = canonical
+export async function readAttachment(path: string, max: number, signal: AbortSignal, directory = outboundDirectory()) {
+  const canonical = await outboundFile(path, directory, signal)
+  if (onWindows && !await windowsOwned(canonical)) {
+    throw new Error('Attachment must be a user-owned regular file')
   }
-  const fd = await open(path, onWindows ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const fd = await open(canonical, onWindows ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = await fd.stat()
     if (!stat.isFile() || !stat.size || stat.size > max || (!onWindows && stat.uid !== process.getuid?.())) {
       throw new Error('Attachment must be a user-owned regular file within the size limit')
+    }
+    const current = await outboundFile(path, directory, signal)
+    const entry = await lstat(current)
+    if (current !== canonical || stat.dev !== entry.dev || stat.ino !== entry.ino) {
+      throw new Error('Attachment changed while opening')
     }
     const data = Buffer.alloc(stat.size + 1)
     let size = 0
@@ -67,7 +91,7 @@ export async function readAttachment(path: string, max: number, signal: AbortSig
       size += bytesRead
     }
     if (size !== stat.size) throw new Error('Attachment changed while reading')
-    return { data: data.subarray(0, size), name: basename(path) }
+    return { data: data.subarray(0, size), name: basename(canonical) }
   } finally {
     await fd.close()
   }

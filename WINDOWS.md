@@ -1,6 +1,6 @@
 # Windows 使用说明
 
-本机命令需要 Node.js 22.18 或更高版本。插件将命令和状态文件保存在当前用户的 `%LOCALAPPDATA%\OrcaIMBridge` 目录。
+本机命令需要 Node.js 22.18 或更高版本。在插件面板点击「安装本机命令」，入口会写入当前用户的 `%LOCALAPPDATA%\OrcaIMBridge\orca-im-bridge.cmd`。点击「卸载本机命令」会保留状态和用户文件。发送附件前，请将文件放在该目录下的 `outbox` 中。
 
 插件已包含运行依赖。通过 Orca 的开发插件入口加载源码目录，核对权限后批准运行。
 

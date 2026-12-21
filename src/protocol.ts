@@ -31,8 +31,8 @@ export type Snapshot = {
     members: string[]
   }
   fallbackSaved?: boolean
-  cliInstallFailed?: boolean
-  runtime: 'direct' | 'electron' | 'unavailable' | 'probing'
+  localCommand: { paths: string[]; outbox: string }
+  runtime: 'cli' | 'unavailable' | 'probing'
   protection: 'os-keyring' | 'linux-local-file' | 'unavailable'
   socket: boolean
   channels: Record<Channel, ChannelStatus>

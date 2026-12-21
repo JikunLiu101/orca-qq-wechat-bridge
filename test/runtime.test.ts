@@ -1,140 +1,126 @@
 import { expect, test, vi } from 'vitest'
-import { BotRuntime, RuntimeAdapter } from '../src/core/bot-runtime.ts'
+import { BotRuntime, type CliRunner } from '../src/core/bot-runtime.ts'
 import { waitForFinal } from '../src/core/dispatcher.ts'
 import type { AgentOperation } from '../src/core/persistence.ts'
 
-const turnPage = (items: any[] = []) => ({ ok: true, page: { sessionId: 'chat', fence: 7, items } })
+const session = 'chat'
+const receipt = { status: 'accepted', receipt: { kind: 'chat', orcaSessionId: session, requestId: 'request' } }
+const completed = { requestId: 'request', orcaSessionId: session, status: 'done', turn: 'own', outcome: 'success' }
+const row = (role: string, text: string) => ({ kind: 'message', role, text })
+const read = (entries: ReturnType<typeof row>[]) => ({ orcaSessionId: session, kind: 'chat', entries })
+const mark = (prompt: string) => prompt.match(/\[Orca IM [^\]]+\]/)![0]
 
-function fixture(outcome = 'success') {
-  let prompt = ''
-  const held = Promise.withResolvers<void>()
-  const states = vi.fn()
-  const opener = () => ({
-    itemId: 'user', sequence: 1, body: { kind: 'message', role: 'user', blocks: [{ type: 'text', text: prompt }] }
-  })
-  const turn = (state: string) => ({ itemId: 'turn', body: { kind: 'turn', userItemId: 'user', state, outcome } })
-  const answer = (text: string, sequence: number, turnItemId = 'turn') => ({
-    itemId: `answer-${sequence}`, sequence, turnScope: { turnItemId },
-    body: { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }] }
-  })
-  let reads = 0
-  const call = vi.fn(async (name: string, params?: any) => {
-    if (name === 'agentSession.send') {
-      prompt = params.body.blocks[0].text
-      return { ok: true, value: { clientMessageId: params.envelope.clientOperationId } }
+test('waits for the exact accepted CLI request, then forwards only its marked answer', async () => {
+  let input = ''
+  let waits = 0
+  const run = vi.fn<CliRunner>(async ([, command, ...args]) => {
+    if (command === 'send') {
+      expect(args.slice(0, 3)).toEqual(['--id', 'orca_session_id:chat', '--text'])
+      input = args[3]
+      return receipt
     }
-    if (reads++ === 0) return turnPage()
-    if (reads === 2) return turnPage([opener(), turn('running'), answer('progress', 2)])
-    await held.promise
-    return turnPage([opener(), turn('completed'), answer('progress', 2), answer('final answer', 3),
-      answer('some other turn', 4, 'unrelated')])
+    if (command === 'wait') {
+      expect(args).toEqual(['request', '--timeout', '20'])
+      return waits++ === 0 ? { ...completed, status: 'timed_out' } : completed
+    }
+    expect(command).toBe('read')
+    expect(args).toEqual(['orca_session_id:chat', '--limit', '100'])
+    return read([row('user', input), row('assistant', `${mark(input)}\nbridge reply`),
+      row('user', 'manual prompt'), row('assistant', 'Private manual reply')])
   })
-  const runtime = new BotRuntime(call, vi.fn().mockResolvedValue(undefined))
-  const done = vi.fn()
-  const result = waitForFinal(runtime.turn('chat', 'hello', new AbortController().signal), states)
-  void result.then(done, () => {})
-  return { call, held, states, done, result }
-}
-
-test('an assistant message and send receipt remain intermediate until the matching turn completes', async () => {
-  const { call, held, states, done, result } = fixture()
-  await vi.waitFor(() => expect(states.mock.calls).toEqual([['pending'], ['streaming']]))
-  expect(done).not.toHaveBeenCalled()
-  held.resolve()
-  await expect(result).resolves.toMatchObject({ state: 'final', text: 'progress\n\nfinal answer' })
-  expect(states.mock.calls).toEqual([['pending'], ['streaming'], ['final']])
-  expect(call.mock.calls.filter(([method]) => method === 'agentSession.send')).toHaveLength(1)
-  expect(call.mock.calls[1][1].envelope.expectedRuntimeFence).toBe(7)
-  expect(call.mock.calls[1][1].envelope.clientOperationId).toMatch(/^\d{13}-[\da-f]{32}$/)
+  const states = vi.fn()
+  const recovery = { prepared: vi.fn(), acknowledged: vi.fn() }
+  const runtime = new BotRuntime(run)
+  await expect(waitForFinal(runtime.turn(session, 'hello', new AbortController().signal, recovery), states))
+    .resolves.toEqual({ state: 'final', text: 'bridge reply' })
+  expect(recovery.prepared).toHaveBeenCalledWith(expect.objectContaining({ sessionId: session, prompt: 'hello' }))
+  expect(recovery.acknowledged).toHaveBeenCalledWith('request')
+  expect(run.mock.calls.map(([args]) => args[1])).toEqual(['send', 'wait', 'wait', 'read'])
+  expect(states.mock.calls.flat()).toEqual(['pending', 'final'])
 })
 
-test('a restart recovers an acknowledged turn from the journal without submitting it again', async () => {
-  const operation: AgentOperation = {
-    id: '1760000000000-00000000000000000000000000000000', sessionId: 'chat', fence: 3,
-    prompt: 'original prompt', acknowledged: true
-  }
-  const call = vi.fn().mockResolvedValue(turnPage([
-    { itemId: 'opener', sequence: 2, body: { kind: 'message', role: 'user',
-      blocks: [{ type: 'text', text: `[Orca IM ${operation.id}]\noriginal prompt` }] } },
-    { itemId: 'turn', sequence: 3, body: { kind: 'turn', state: 'completed', outcome: 'success', userItemId: 'opener' } },
-    { itemId: 'reply', sequence: 4, turnScope: { turnItemId: 'turn' },
-      body: { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: 'recovered' }] } }
-  ]))
-  const runtime = new BotRuntime(call)
+test('recovers a persisted CLI receipt without resending', async () => {
+  const operation: AgentOperation = { id: 'record', sessionId: session, prompt: 'saved input', requestId: 'request' }
+  const first = '以这一行作为最终回复的第一行（请原样保留，用于投递回复）：[Orca IM record]\n\nsaved input'
+  const run = vi.fn<CliRunner>().mockResolvedValueOnce(completed).mockResolvedValueOnce(
+    read([row('user', first), row('assistant', '[Orca IM record]\nanswer')]))
   const recovery = { operation, prepared: vi.fn(), acknowledged: vi.fn() }
-  await expect(waitForFinal(runtime.turn('chat', 'unused', new AbortController().signal, recovery)))
-    .resolves.toEqual({ state: 'final', text: 'recovered' })
-  expect(call.mock.calls.map(([method]) => method)).toEqual(['agentSession.history'])
+  await expect(waitForFinal(new BotRuntime(run).turn(session, 'unused', new AbortController().signal, recovery)))
+    .resolves.toMatchObject({ text: 'answer' })
+  expect(run.mock.calls.map(([args]) => args[1])).toEqual(['wait', 'read'])
   expect(recovery.prepared).not.toHaveBeenCalled()
 })
 
-test('an unacknowledged operation replays only its original ID and payload with host support', async () => {
-  const operation = {
-    id: '1760000000000-00000000000000000000000000000000', sessionId: 'chat', fence: 3, prompt: 'original prompt'
-  }
-  const call = vi.fn(async (method: string, params?: any) => {
-    if (method === 'status.get') return { capabilities: ['agent-session.send-answers-proof.v1'] }
-    if (method === 'agentSession.send') return { ok: true, value: { clientMessageId: params.envelope.clientOperationId } }
-    return { ok: true, page: {
-      ...turnPage().page, submissions: [{ clientMessageId: operation.id, dispatchState: 'rejected' }]
-    } }
-  })
-  const runtime = new BotRuntime(call)
-  const recovery = { operation, prepared: vi.fn(), acknowledged: vi.fn().mockResolvedValue(undefined) }
-  await expect(waitForFinal(runtime.turn('chat', 'different prompt', new AbortController().signal, recovery)))
+test('never resends an operation without a durable CLI receipt', async () => {
+  const operation: AgentOperation = { id: 'record', sessionId: session, prompt: 'saved input' }
+  const run = vi.fn<CliRunner>()
+  const recovery = { operation, prepared: vi.fn(), acknowledged: vi.fn() }
+  await expect(waitForFinal(new BotRuntime(run).turn(session, 'unused', new AbortController().signal, recovery)))
     .rejects.toThrow('Bot turn failed')
-  expect(call.mock.calls[1].slice(0, 2)).toEqual(['agentSession.send', expect.objectContaining({
-    envelope: { sessionId: 'chat', expectedRuntimeFence: 3, clientOperationId: operation.id,
-      payloadFingerprint: expect.stringMatching(/^[\da-f]{64}$/) },
-    body: expect.objectContaining({ blocks: [{ text: `[Orca IM ${operation.id}]\noriginal prompt`, type: 'text' }] })
-  })])
-  expect(recovery.prepared).not.toHaveBeenCalled()
-  expect(recovery.acknowledged).toHaveBeenCalledTimes(1)
+  expect(run).not.toHaveBeenCalled()
 })
 
-test('failed terminal outcome stays failed even if assistant text exists', async () => {
-  const { held, states, result } = fixture('failure')
-  held.resolve()
-  await expect(result).rejects.toThrow('Bot turn failed')
-  expect(states.mock.calls.at(-1)).toEqual(['failed'])
+test.each(['shared', 'unproven', 'fenced', 'refused'])('refuses to read an unproven or non-owned reply: %s', async status => {
+  const run = vi.fn<CliRunner>().mockResolvedValueOnce(receipt).mockResolvedValueOnce({ ...completed, status })
+  await expect(waitForFinal(new BotRuntime(run).turn(session, 'hello', new AbortController().signal)))
+    .rejects.toThrow('Bot turn failed')
+  expect(run.mock.calls.map(([args]) => args[1])).toEqual(['send', 'wait'])
 })
 
-test('direct probe failure switches to Electron; an ambiguous mutation is never replayed through another adapter', async () => {
-  const electron = vi.fn().mockResolvedValue({ bots: [] })
-  const install = async () => ({ module: 'client.js', electron: 'electron' })
-  const badDirect = vi.fn().mockRejectedValue(new Error('native dependency unavailable'))
-  const runtime = new RuntimeAdapter(install, () => badDirect, () => electron)
-  await expect(runtime.call('bots.list')).resolves.toEqual({ bots: [] })
-  expect(runtime.mode).toBe('electron')
-  expect(electron.mock.calls.map(call => call[0])).toEqual(['status.get', 'bots.list'])
-
-  let status = 0
-  const direct = vi.fn(async (method: string) => {
-    if (method === 'status.get' && status++ === 0) return {}
-    throw new Error('lost connection')
-  })
-  electron.mockClear()
-  const failover = new RuntimeAdapter(install, () => direct, () => electron)
-  await expect(failover.call('agentSession.send', {})).rejects.toThrow('Runtime request failed')
-  expect(electron).not.toHaveBeenCalled()
-  expect(failover.mode).toBe('electron')
+test('does not use a marked reply from a later transcript turn', async () => {
+  let input = ''
+  const run: CliRunner = async ([, command, ...args]) => {
+    if (command === 'send') {
+      input = args[3]
+      return receipt
+    }
+    if (command === 'wait') return completed
+    return read([row('user', input), row('assistant', 'No marker'),
+      row('user', 'manual prompt'), row('assistant', `${mark(input)}\nprivate text`)])
+  }
+  await expect(waitForFinal(new BotRuntime(run, vi.fn().mockResolvedValue(undefined))
+    .turn(session, 'hello', new AbortController().signal))).rejects.toThrow('Bot turn failed')
 })
 
-test('rejects remote Bot choices and checks native chat ownership before routing', async () => {
-  const call = vi.fn(async (method: string) => {
-    if (method === 'bots.list') return { bots: [
-      { id: 'local-bot', name: 'Local', agent: 'codex' },
-      { id: 'remote-bot', name: 'Remote', agent: 'codex', clientId: 'paired' }
-    ] }
-    if (method === 'worktree.ps') return { worktrees: [
-      { worktreeId: 'tree', botHome: true, bot: 'Local', botId: 'local-bot' }
-    ] }
-    if (method === 'bots.chats') return { chats: [{ id: 'other' }] }
-    throw new Error('unexpected method')
-  })
-  const runtime = new BotRuntime(call)
-  const [bot] = await runtime.bots()
-  expect(bot.id).toBe('local-bot')
-  await expect(runtime.chat(bot, 'chat', new AbortController().signal)).rejects.toThrow('ownership unverified')
-  expect(call.mock.calls.some(([method]) => method === 'agent.show')).toBe(false)
+test('discovers only usable, unambiguous local Bots and verifies chat membership and worktree', async () => {
+  const bot = { id: 'bot', name: 'Test Bot', agent: 'codex' }
+  const signal = new AbortController().signal
+  let foreign = false
+  const run: CliRunner = async ([group, command, ...args]) => {
+    if (group === 'bot' && command === 'list') return { bots: [bot,
+      { ...bot, id: 'remote', server: 'elsewhere' }, { ...bot, id: 'paused', name: 'Paused', paused: true }] }
+    if (group === 'worktree') return { worktrees: [{ botHome: true, bot: bot.name, worktreeId: 'local-tree' }] }
+    if (group === 'bot') {
+      expect(args).toEqual(['--bot', bot.name])
+      return { bot: bot.name, chats: [{ id: 'new' }, { id: 'closed', closed: true }, { id: 'home', home: true }] }
+    }
+    if (command === 'launch') {
+      expect(args).toEqual(['--agent', 'codex', '--worktree', 'local-tree', '--surface', 'chat'])
+      return { worktreeId: 'local-tree', outcome: { kind: 'structured', sessionId: 'new' } }
+    }
+    const id = args[0].split(':')[1]
+    return { kind: 'chat', orcaSessionId: id, places: [{ kind: 'chat', orcaSessionId: id,
+      hostId: 'local', worktreeId: foreign ? 'other-tree' : 'local-tree' }] }
+  }
+  const runtime = new BotRuntime(run)
+  const bots = await runtime.bots(signal)
+  expect(bots).toEqual([{ ...bot, worktree: 'local-tree' }])
+  await expect(runtime.chat(bots[0], undefined, signal, true)).resolves.toEqual({ id: 'new', session: 'new' })
+  await expect(runtime.chat(bots[0], 'home', signal, true)).rejects.toThrow('ownership unverified')
+  await expect(runtime.chat(bots[0], 'closed', signal)).rejects.toThrow('ownership unverified')
+  foreign = true
+  await expect(runtime.chat(bots[0], 'new', signal)).rejects.toThrow('ownership unverified')
+})
+
+test('does not start another public command after stopping a pending wait', async () => {
+  const controller = new AbortController()
+  const run = vi.fn<CliRunner>()
+    .mockResolvedValueOnce(receipt)
+    .mockImplementationOnce(async (_args, signal) => {
+      controller.abort()
+      signal?.throwIfAborted()
+    })
+  await expect(waitForFinal(new BotRuntime(run).turn(session, 'hello', controller.signal)))
+    .rejects.toMatchObject({ name: 'AbortError' })
+  expect(run.mock.calls.map(([args]) => args[1])).toEqual(['send', 'wait'])
 })

@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs'
 import type { Readable } from 'node:stream'
+import { onWindows } from './core/platform.ts'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -60,6 +61,7 @@ async function parse(args: string[], stdin: Readable): Promise<{ request: Reques
     const value = flags[++index]
     if (value === undefined) throw new UsageError(`Missing value for ${flag}.`)
     if (flag === '--file') {
+      if (value.split(onWindows ? /[\\/]/ : '/').includes('..')) throw new UsageError('Attachment paths cannot include "..".')
       filePaths.push(resolve(value))
     } else {
       if (textInput) throw new UsageError('Use only one --text or --text-file option.')

@@ -1,16 +1,18 @@
 import { execFile } from 'node:child_process'
+import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { readdir, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Credentials, CredentialMissing, CredentialUnavailable } from './core/credentials.ts'
 import { onWindows, windowsOwned } from './core/platform.ts'
-import { installWindowsWrapper } from './core/windows-wrapper.ts'
+import { installWindowsWrapper, uninstallWindowsWrapper } from './core/windows-wrapper.ts'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { channels, requestEvent, stateEvent, type Channel, type Snapshot } from './protocol.ts'
-import { RuntimeAdapter, BotRuntime, type Bot } from './core/bot-runtime.ts'
+import { outboundDirectory } from './core/media.ts'
+import { BotRuntime, type Bot } from './core/bot-runtime.ts'
 import { ChannelRuntime } from './core/channel-runtime.ts'
-import { dataDirectory, emptyChannel, recoverChannel, socketPath, StateStore } from './core/persistence.ts'
+import { dataDirectory, emptyChannel, privateDirectory, recoverChannel, socketPath, StateStore } from './core/persistence.ts'
 import type { State } from './core/persistence.ts'
 import { isChannel, OutboundRpc, type Request, type Response } from './core/outbound-rpc.ts'
 import { WeixinClient, type WeixinCredentials } from './channels/weixin/client.ts'
@@ -35,6 +37,7 @@ export default async function activate(orca: OrcaWorkerApi) {
   try {
     await rpc.start()
     const directory = dataDirectory()
+    await privateDirectory(outboundDirectory(directory))
     const store = await StateStore.open(join(directory, 'state.json'))
     await store.update(state => { for (const channel of channels) recoverChannel(state, channel) })
     const referencedMedia = new Set(channels.flatMap(channel =>
@@ -68,15 +71,23 @@ export async function deactivate() {
   await bridge?.stop()
 }
 
-class Bridge {
-  private adapter = new RuntimeAdapter()
-  private runtime = new BotRuntime(this.adapter.call)
+function manageLocalCommand(uninstall: boolean, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (onWindows) return uninstall ? uninstallWindowsWrapper() : installWindowsWrapper()
+  const installer = fileURLToPath(new URL('../bin/install-wrapper', import.meta.url))
+  return new Promise<void>((resolve, reject) => {
+    execFile('sh', uninstall ? [installer, '--uninstall'] : [installer], { timeout: 10_000, signal },
+      error => error ? reject(error) : resolve())
+  })
+}
+
+export class Bridge {
+  private runtime = new BotRuntime()
   private routes: Record<Channel, ChannelRuntime>
   private bots: Bot[] = []
   private protection: Snapshot['protection'] = 'unavailable'
   private credentials: Credentials
   private fallbackSaved = false
-  private cliInstallFailed = false
   private qr: Snapshot['qr'] = { status: '' }
   private qrSession?: { controller: AbortController; task: Promise<void>; verify?: (code: string) => void }
   private qqQr: Snapshot['qqQr'] = { status: '' }
@@ -99,7 +110,7 @@ class Bridge {
   }
 
   constructor(private orca: OrcaWorkerApi, private socket: OutboundRpc,
-    private store: StateStore, directory: string) {
+    private store: StateStore, private directory: string, private wrapper = manageLocalCommand) {
     this.credentials = new Credentials(orca.secrets, directory, () => this.keyringReady())
     this.routes = {
       weixin: new ChannelRuntime('weixin', store, this.runtime, directory, () => this.publish(),
@@ -117,15 +128,7 @@ class Bridge {
     await this.refreshProtection(true)
     this.orca.commands.register('qq-wechat-bridge.status', () => this.diagnostics())
     this.orca.panels.handle(requestEvent, input => this.panel(input))
-    if (onWindows) {
-      void installWindowsWrapper().catch(() => this.wrapperFailed('Windows installer failed'))
-    } else {
-      const installer = fileURLToPath(new URL('../bin/install-wrapper', import.meta.url))
-      execFile('sh', [installer], { timeout: 10_000, signal: this.shutdown.signal }, (error, _stdout, stderr) => {
-        if (error) this.wrapperFailed(stderr.trim() || 'installer failed')
-      })
-    }
-    // The slow private Runtime probe must stay out of the worker activation path.
+    // Keep CLI discovery out of the worker activation path.
     void this.refresh().then(() => this.reconcile(), () => {}).finally(() => this.publish())
     this.scheduleRetry()
     this.orca.settings.onDidChange(() => {
@@ -178,13 +181,6 @@ class Bridge {
     this.publish()
   }
 
-  private wrapperFailed(message: string) {
-    if (this.shutdown.signal.aborted) return
-    this.cliInstallFailed = true
-    this.orca.log('Cannot install or update orca-im-bridge: ' + message)
-    this.publish()
-  }
-
   private async keyringReady() {
     const has = this.orca.host.has?.('secrets.protection') ?? true
     return has && await this.orca.host.call('secrets.protection', undefined)
@@ -221,7 +217,7 @@ class Bridge {
   }
 
   private diagnostics() {
-    return { runtime: this.adapter.mode, protection: this.protection, socket: true, channels: {
+    return { runtime: this.runtime.mode, protection: this.protection, socket: true, channels: {
       weixin: this.routes.weixin.status(), qq: this.routes.qq.status()
     } }
   }
@@ -249,7 +245,11 @@ class Bridge {
         members: Object.keys(settings?.members ?? {})
       },
       fallbackSaved: this.fallbackSaved,
-      cliInstallFailed: this.cliInstallFailed,
+      localCommand: {
+        paths: onWindows ? [join(dataDirectory(), 'orca-im-bridge.cmd'), dataDirectory()]
+          : [join(homedir(), '.local/bin/orca-im-bridge'), join(homedir(), '.local/share/orca-im-plugin')],
+        outbox: outboundDirectory(this.directory)
+      },
       qr: this.qr, qqQr: this.qqQr, pairingCode: this.routes.qq.pairingCode,
       pendingQQ: this.routes.qq.pendingQQ()
     }
@@ -299,6 +299,9 @@ class Bridge {
   private async action(input: Record<string, unknown>) {
     const signal = this.shutdown.signal
     const action = input.action
+    if (action === 'wrapperInstall' || action === 'wrapperUninstall') {
+      return this.wrapper(action === 'wrapperUninstall', signal)
+    }
     if (action === 'refresh') {
       await this.refreshProtection(true)
       return this.refresh()

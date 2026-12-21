@@ -10,7 +10,7 @@ export { dataDirectory, socketPath } from './platform.ts'
 export type Media = { kind: string; url: string; key?: string; name?: string }
 export type Inbound = { id: string; peer: string; text: string; media: Media[]; at: number; context?: string; group?: string; mentioned?: boolean; wireId?: string }
 export type AgentOperation = {
-  id: string; sessionId: string; fence: number; prompt: string; mediaDir?: string; acknowledged?: boolean; chatId?: string
+  id: string; sessionId: string; prompt: string; mediaDir?: string; requestId?: string; chatId?: string
 }
 export type InboxItem = { event: Inbound; bot: string; chatMode?: ChatMode; chatId?: string; operation?: AgentOperation }
 export type Job = {

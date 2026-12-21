@@ -7,10 +7,10 @@ import { uploadWeixin } from './media.ts'
 export function weixinParts(job: Job) { return chunks(job.text, 2000).length + job.files.length }
 
 export async function sendWeixinPart(client: WeixinClient, job: Job, signal: AbortSignal,
-  context: () => string, dropContext: (value: string) => Promise<void>, wait = delay) {
+  context: () => string, dropContext: (value: string) => Promise<void>, wait = delay, directory?: string) {
   const parts = chunks(job.text, 2000)
   const item = job.next < parts.length ? { type: 1, text_item: { text: parts[job.next] } }
-    : await uploadWeixin(client, job.peer, job.files[job.next - parts.length], signal)
+    : await uploadWeixin(client, job.peer, job.files[job.next - parts.length], signal, directory)
   const id = `orca-wx-${job.id}-${job.next}`
   let token = context()
   let tokenless = false

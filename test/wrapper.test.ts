@@ -3,8 +3,13 @@ import { cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from 'vitest'
-import { installWindowsWrapper } from '../src/core/windows-wrapper.ts'
+import { expect, test, vi } from 'vitest'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { BotRuntime } from '../src/core/bot-runtime.ts'
+import type { OutboundRpc } from '../src/core/outbound-rpc.ts'
+import { StateStore } from '../src/core/persistence.ts'
+import { installWindowsWrapper, uninstallWindowsWrapper } from '../src/core/windows-wrapper.ts'
+import { Bridge } from '../src/worker.ts'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const execute = (path: string, args: string[], home: string) =>
@@ -114,7 +119,61 @@ test('Windows CLI install adds a local ESM package without changing parent metad
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('--text-file')
     expect(result.stderr).not.toContain('MODULE_TYPELESS_PACKAGE_JSON')
+    await writeFile(join(cliRoot, 'state.json'), '{"saved":true}')
+    await writeFile(join(cliRoot, 'src/cli.ts'), 'user edits')
+    await uninstallWindowsWrapper(cliRoot)
+    await expect(lstat(join(cliRoot, 'orca-im-bridge.cmd'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lstat(join(cliRoot, 'src/core/media.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(cliRoot, 'state.json'), 'utf8')).toBe('{"saved":true}')
+    expect(await readFile(join(cliRoot, 'src/cli.ts'), 'utf8')).toBe('user edits')
+    await writeFile(join(cliRoot, 'orca-im-bridge.cmd'), 'unrelated')
+    await expect(uninstallWindowsWrapper(cliRoot)).rejects.toThrow('Unrelated CLI entry')
+    expect(await readFile(join(cliRoot, 'orca-im-bridge.cmd'), 'utf8')).toBe('unrelated')
   } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform === 'win32')('activation does not write the wrapper; only explicit panel actions install and uninstall it', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'im-wrapper-panel-'))
+  const phonyState = join(home, 'state')
+  const store = await StateStore.open(join(phonyState, 'state.json'))
+  const entry = join(home, '.local/bin/orca-im-bridge')
+  const installRoot = join(home, '.local/share/orca-im-plugin')
+  const actions = new Map<string, (input: unknown) => Promise<unknown>>()
+  const socket = { stop: vi.fn().mockResolvedValue(undefined) }
+  const bridge = new Bridge({
+    host: { has: () => false, call: vi.fn().mockResolvedValue({}) },
+    panels: { handle: (name: string, fn: (input: unknown) => Promise<unknown>) => actions.set(name, fn), post: vi.fn() },
+    commands: { register: vi.fn() },
+    settings: { get: async () => ({}), set: vi.fn(), onDidChange: vi.fn() },
+    secrets: {}
+  } as unknown as OrcaWorkerApi, socket as unknown as OutboundRpc, store, phonyState)
+  vi.spyOn(BotRuntime.prototype, 'bots').mockResolvedValue([])
+  vi.stubEnv('HOME', home)
+  try {
+    await bridge.start()
+    const panel = actions.get('im.request')!
+    await expect(panel({ action: 'snapshot' })).resolves.toMatchObject({ ok: true, snapshot: {
+      localCommand: { paths: [entry, installRoot], outbox: join(phonyState, 'outbox') }
+    } })
+    await expect(lstat(installRoot)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lstat(entry)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(panel({ action: 'wrapperInstall' })).resolves.toMatchObject({ ok: true })
+    expect(await readFile(entry, 'utf8')).toContain('# Managed by Orca IM Bridge')
+    await writeFile(join(installRoot, 'my-file.txt'), 'unrelated')
+    await writeFile(join(installRoot, 'src/cli.ts'), 'modified by user')
+    await symlink(join(installRoot, 'my-file.txt'), join(installRoot, 'other-link'))
+    await expect(panel({ action: 'wrapperUninstall' })).resolves.toMatchObject({ ok: true })
+    await expect(lstat(entry)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lstat(join(installRoot, 'src/core/media.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(installRoot, 'my-file.txt'), 'utf8')).toBe('unrelated')
+    expect(await readFile(join(installRoot, 'src/cli.ts'), 'utf8')).toBe('modified by user')
+    expect((await lstat(join(installRoot, 'other-link'))).isSymbolicLink()).toBe(true)
+  } finally {
+    await bridge.stop()
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
     await rm(home, { recursive: true, force: true })
   }
 })
