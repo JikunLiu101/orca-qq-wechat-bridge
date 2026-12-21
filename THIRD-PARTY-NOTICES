@@ -1,0 +1,10 @@
+Bundled runtime dependency notices
+
+The generated vendor/proper-lockfile.mjs bundles these packages. Their complete license texts are in vendor/licenses/.
+
+- proper-lockfile 4.1.2 (MIT)
+- graceful-fs 4.2.12 (Blue Oak Model License 1.0.0)
+- retry 0.12.0 (MIT)
+- signal-exit 3.0.7 (ISC)
+
+The generated vendor/qqbot-connector.mjs includes @tencent-connect/qqbot-connector 1.2.0 and qrcode-terminal 0.12.0. The SDK declares its license as UNLICENSED. No redistribution grant has been confirmed, and these files are excluded from the project's MIT license. This notice records their presence and does not grant additional rights.

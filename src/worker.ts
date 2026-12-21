@@ -18,7 +18,7 @@ import { weixinLogin } from './channels/weixin/login.ts'
 import { qqSettings } from './channels/qq/access.ts'
 import { OPEN_ID } from './channels/qq/gateway.ts'
 import { QQClient } from './channels/qq/client.ts'
-import { qqCredentials, qqLogin, QQScanTimeout } from './channels/qq/login.ts'
+import { qqCredentials, qqLogin, QQConnectorUnavailable, QQScanTimeout } from './channels/qq/login.ts'
 import type { QQCredentials } from './channels/qq/token.ts'
 
 const recoveryMessage = '打开 Orca 的 IM Bridge 面板，使用原微信账号重新扫码，然后点击「启动」。'
@@ -541,7 +541,10 @@ class Bridge {
       this.qr = { status: '微信已绑定。请选择此渠道使用的 Orca Bot，然后点击「启动」连接。' }
     }).catch(error => {
       this.qr = { status: signal.aborted ? '' : error instanceof CredentialUnavailable
-        ? '无法读取原凭据，请解锁 Orca 的系统密钥环后重试。' : '扫码失败或已过期，请重新生成' }
+        ? '无法读取原凭据，请解锁 Orca 的系统密钥环后重试。'
+        : error instanceof Error && error.message.startsWith('QQ QR login is unavailable.')
+          ? '当前直装包不含 QQ 扫码组件。请手动填写 AppID 和 AppSecret，或在源码开发环境按 README 安装可选扫码组件。'
+          : '扫码失败或已过期，请重新生成' }
       if (!signal.aborted) this.routes.weixin.error('qr_login_failed')
     }).finally(() => {
       if (this.qrSession === session) this.qrSession = undefined
@@ -580,6 +583,8 @@ class Bridge {
     }).catch(error => {
       show({ status: error instanceof QQScanTimeout
         ? '等待扫码超时，请重新生成二维码。'
+        : error instanceof QQConnectorUnavailable
+          ? '当前安装没有 QQ 扫码组件。可在下方手动填写 AppID 和 AppSecret；源码开发环境可按 README 安装可选扫码组件。'
         : 'QQ 扫码绑定失败，请重试。' })
     })
     const session = { controller, task }

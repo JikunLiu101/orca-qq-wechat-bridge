@@ -1,5 +1,5 @@
-import { startQrConnect } from '@tencent-connect/qqbot-connector'
 import { encodeQrMatrix, renderQrPng } from '../weixin/qrcode.ts'
+import { loadQQConnector } from './connector.ts'
 import type { Snapshot } from '../../protocol.ts'
 import type { QQCredentials } from './token.ts'
 
@@ -12,9 +12,17 @@ export function qqCredentials(appId: unknown, secret: unknown): QQCredentials {
 }
 
 export class QQScanTimeout extends Error {}
+export class QQConnectorUnavailable extends Error {}
 
-export async function qqLogin(signal: AbortSignal, show: (qr: Snapshot['qr']) => void): Promise<QQCredentials> {
+export async function qqLogin(signal: AbortSignal, show: (qr: Snapshot['qr']) => void,
+  load = loadQQConnector): Promise<QQCredentials> {
   signal.throwIfAborted()
+  let connector
+  try {
+    connector = await load()
+  } catch {
+    throw new QQConnectorUnavailable()
+  }
   const controller = new AbortController()
   const attempt = AbortSignal.any([signal, controller.signal])
   const onAbort = () => result.reject(attempt.reason)
@@ -22,8 +30,8 @@ export async function qqLogin(signal: AbortSignal, show: (qr: Snapshot['qr']) =>
   attempt.addEventListener('abort', onAbort, { once: true })
   const timer = setTimeout(() => controller.abort(new QQScanTimeout()), 8 * 60_000)
   try {
-    startQrConnect({
-      onQrDisplayed(url) {
+    connector.startQrConnect({
+      onQrDisplayed(url: string) {
         if (attempt.aborted) return
         try {
           const png = renderQrPng(encodeQrMatrix(url)).toString('base64')
@@ -35,7 +43,7 @@ export async function qqLogin(signal: AbortSignal, show: (qr: Snapshot['qr']) =>
       onQrExpired() {
         if (!attempt.aborted) show({ status: '二维码已过期，正在刷新…' })
       },
-      onSuccess(credentials) {
+      onSuccess(credentials: { appId: string; appSecret: string }[]) {
         if (attempt.aborted) return
         try {
           if (credentials.length !== 1) throw new Error()

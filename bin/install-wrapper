@@ -8,7 +8,7 @@ entry="$HOME/.local/bin/orca-im-bridge"
 managed_entry() {
   [ ! -L "$entry" ] && [ -f "$entry" ] && {
     [ "$(sed -n '2{p;q;}' "$entry")" = '# Managed by Orca IM Bridge' ] ||
-      printf '%s\n' '#!/bin/sh' 'exec node --disable-warning=ExperimentalWarning "$HOME/.local/share/orca-im-plugin/src/cli.ts" "$@"' |
+      printf '%s\n' '#!/bin/sh' 'exec node "$HOME/.local/share/orca-im-plugin/src/cli.ts" "$@"' |
         cmp -s "$entry" -
   }
 }
@@ -53,7 +53,13 @@ copy_if_changed() {
   temporary=
 }
 
-mkdir -p "$data/src/core" "$data/src/channels/qq" "$HOME/.local/bin"
+mkdir -p "$data/src/core" "$data/src/channels/qq" "$data/vendor/licenses" "$HOME/.local/bin"
+copy_if_changed "$repo/scripts/cli-package.json" "$data/package.json" 0644
+copy_if_changed "$repo/vendor/proper-lockfile.mjs" "$data/vendor/proper-lockfile.mjs" 0644
+copy_if_changed "$repo/THIRD-PARTY-NOTICES" "$data/THIRD-PARTY-NOTICES" 0644
+for path in vendor/licenses/graceful-fs-BlueOak-1.0.0.txt vendor/licenses/proper-lockfile-MIT.txt vendor/licenses/retry-MIT.txt vendor/licenses/signal-exit-ISC.txt; do
+  copy_if_changed "$repo/$path" "$data/$path" 0644
+done
 for path in src/core/outbound-rpc.ts src/core/persistence.ts src/core/platform.ts src/channels/qq/policy.ts src/channels/qq/access.ts src/cli.ts; do
   copy_if_changed "$repo/$path" "$data/$path" 0644
 done

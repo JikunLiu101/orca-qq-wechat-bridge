@@ -1,14 +1,19 @@
 {
   "name": "qq-wechat-bridge",
-  "private": true,
+  "version": "0.2.0",
+  "author": "infstellar",
+  "license": "MIT",
+  "repository": "https://github.com/infstellar/orca-qq-wechat-bridge",
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:runtime": "node scripts/build-runtime.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/proper-lockfile": "4.1.4",
+    "esbuild": "0.28.1",
+    "proper-lockfile": "4.1.2",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
@@ -16,7 +21,6 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@tencent-connect/qqbot-connector": "1.2.0",
-    "proper-lockfile": "4.1.2"
+    "@tencent-connect/qqbot-connector": "1.2.0"
   }
 }

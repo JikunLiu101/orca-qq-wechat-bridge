@@ -2,22 +2,29 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { startQrConnect } from '@tencent-connect/qqbot-connector'
 import { weixinLogin } from '../src/channels/weixin/login.ts'
+import { qqLogin, QQConnectorUnavailable } from '../src/channels/qq/login.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { BotRuntime } from '../src/core/bot-runtime.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import activate, { deactivate } from '../src/worker.ts'
 
-const { dataDirectory } = vi.hoisted(() => ({ dataDirectory: vi.fn<() => string>() }))
+const { dataDirectory, connector, loadConnector } = vi.hoisted(() => ({
+  dataDirectory: vi.fn<() => string>(), connector: vi.fn(), loadConnector: vi.fn()
+}))
 vi.mock(import('../src/core/persistence.ts'), async original => ({
   ...await original(), dataDirectory, socketPath: () => join(dataDirectory(), 'worker.sock')
 }))
-vi.mock(import('@tencent-connect/qqbot-connector'), () => ({ startQrConnect: vi.fn() }))
+vi.mock(import('../src/channels/qq/connector.ts'), () => ({ loadQQConnector: loadConnector }))
 vi.mock(import('../src/channels/weixin/login.ts'), () => ({ weixinLogin: vi.fn() }))
-const connector = vi.mocked(startQrConnect)
 const loginWeixin = vi.mocked(weixinLogin)
 const credentials = { appId: '12345678', appSecret: 'fixture-app-secret' }
+
+test('QQ QR reports an actionable message when its optional connector is missing', async () => {
+  const load = async () => { throw new Error('module not found') }
+  await expect(qqLogin(new AbortController().signal, () => {}, load))
+    .rejects.toBeInstanceOf(QQConnectorUnavailable)
+})
 
 let directory: string
 let panel: (action: object) => Promise<{ ok: boolean; snapshot: Snapshot }>
@@ -33,6 +40,7 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'orca-qq-login-'))
   dataDirectory.mockReturnValue(directory)
   connector.mockReset().mockReturnValue(() => {})
+  loadConnector.mockReset().mockResolvedValue({ startQrConnect: connector })
   loginWeixin.mockReset()
   secrets = new Map()
   setSecret = async (key, value) => { secrets.set(key, value) }
@@ -155,6 +163,24 @@ test('cancelled, expired and failed sessions cannot save late results; manual fa
     { appId: '87654321', secret: 'manual-secret' }
   ])
   expect((await snapshot()).channels.qq.credentialSaved).toBe(true)
+})
+
+test('panel shows manual setup guidance only for a missing optional connector', async () => {
+  loadConnector.mockRejectedValueOnce(new Error('MODULE_NOT_FOUND'))
+  await update('generate')
+  await vi.waitFor(async () => {
+    expect((await snapshot()).qqQr.status).toContain('手动填写 AppID 和 AppSecret')
+  })
+
+  connector.mockImplementationOnce((callbacks: { onFailure: () => void }) => {
+    queueMicrotask(callbacks.onFailure)
+    return () => {}
+  })
+  loadConnector.mockResolvedValueOnce({ startQrConnect: connector })
+  await update('generate')
+  await vi.waitFor(async () => {
+    expect((await snapshot()).qqQr.status).toBe('QQ 扫码绑定失败，请重试。')
+  })
 })
 
 test('cancel during keyring save discards the new key before the state can reference it', async () => {

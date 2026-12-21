@@ -78,7 +78,8 @@ export class OutboundRpc {
     if (Buffer.byteLength(this.path) > 103) throw new Error('Worker socket path is too long')
     await privateDirectory(dirname(this.path))
     if (process.platform === 'darwin') {
-      const { lock } = await import('proper-lockfile')
+      const { default: lockfile } = await import('../../vendor/proper-lockfile.mjs')
+      const lock = lockfile.lock
       this.releaseLock = await lock(this.path, { realpath: false })
     }
     // On Linux an abstract listener serializes stale-file recovery. It accepts

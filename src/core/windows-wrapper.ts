@@ -4,9 +4,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dataDirectory, privateDirectory } from './persistence.ts'
 
-const entry = '@echo off\r\nrem Managed by Orca IM Bridge\r\nnode --disable-warning=ExperimentalWarning "%~dp0src\\cli.ts" %*\r\n'
+const entry = '@echo off\r\nrem Managed by Orca IM Bridge\r\nnode "%~dp0src\\cli.ts" %*\r\n'
 const sources = ['scripts/windows-pipe-acl.ps1', 'src/cli.ts', 'src/core/outbound-rpc.ts', 'src/core/persistence.ts',
-  'src/core/platform.ts', 'src/channels/qq/policy.ts', 'src/channels/qq/access.ts']
+  'src/core/platform.ts', 'src/channels/qq/policy.ts', 'src/channels/qq/access.ts', 'vendor/proper-lockfile.mjs',
+  'vendor/licenses/graceful-fs-BlueOak-1.0.0.txt', 'vendor/licenses/proper-lockfile-MIT.txt',
+  'vendor/licenses/retry-MIT.txt', 'vendor/licenses/signal-exit-ISC.txt', 'THIRD-PARTY-NOTICES']
 
 export async function installWindowsWrapper(directory = dataDirectory()) {
   await privateDirectory(directory)
@@ -16,6 +18,8 @@ export async function installWindowsWrapper(directory = dataDirectory()) {
     const contents = await readFile(fileURLToPath(new URL('../../' + source, import.meta.url)))
     await install(join(directory, source), contents)
   }
+  const packageJson = await readFile(fileURLToPath(new URL('../../scripts/cli-package.json', import.meta.url)))
+  await install(join(directory, 'package.json'), packageJson)
   await install(destination, Buffer.from(entry), true)
 }
 
