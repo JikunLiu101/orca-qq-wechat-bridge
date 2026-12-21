@@ -18,7 +18,7 @@
 ## 核心能力
 
 - 支持 **Linux、Windows 和 macOS** 版 Orca，已在 Ubuntu 22.04 和 Windows 11 上测试。
-- 微信和 QQ 可**分别绑定 Orca Bot**。开启本机发送权限后，Bot 可按需选择已配对的渠道主动发送消息。
+- 微信和 QQ 可**分别绑定 Orca Bot**。安装本机命令并开启发送权限后，Orca Bot、Agent 或本机脚本可向已配对联系人主动发送消息。
 - 每个渠道都可接入 **Bot 主会话**，延续桌面端的对话，也可使用**独立会话**，分开保留上下文。
 - 微信和 QQ 均支持**扫码绑定**，QQ 也可手动填写 AppID 和 AppSecret。
 
@@ -41,18 +41,18 @@ orca-ide plugin dev load . --environment local --json
 
 桥接使用本机公开的 Orca CLI。请确保安装了支持 `bot list`、`bot chats` 和 `agent launch/send/wait/read` 的 `orca-ide` 或 `orca`；若 Orca 进程的 PATH 找不到它，可在启动 Orca 前将 `ORCA_CLI_COMMAND` 设为 CLI 可执行文件路径。桥接在一轮成功完成后才转发回复；如果 Orca 无法确认该轮、回复缺少请求标记，或插件重启前未能保存发送回执，该消息不会转发或自动重发。
 
-## 本机命令
+## 主动发送命令
 
-从旧版升级时，0.3.0 使用新的本机命令及状态目录，旧状态会保留，但不会自动迁移。请在面板重新安装本机命令，更新脚本中的命令和附件路径；如新面板未显示原绑定，请重新绑定渠道。
+从旧版升级时，0.3.0 使用新的本机命令及状态目录，旧状态会保留，但不会自动迁移。升级后需在面板重新安装本机命令，并更新脚本中的命令和附件路径；如新面板未显示原绑定，需重新绑定渠道。
 
-命令行工具需要 Node.js 22.18 或更高版本。打开插件面板的「本机命令」区，点击「安装本机命令」才会安装。Linux 和 macOS 的入口为 `~/.local/bin/orca-qq-wechat-bridge`，配套文件位于 `~/.local/share/orca-qq-wechat-bridge`。可在同一区域卸载；卸载会保留用户修改过的文件和插件状态。Windows 命令见 [Windows 使用说明](WINDOWS.md)。
+命令行工具需要 Node.js 22.18 或更高版本。打开插件面板的「主动发送命令」区，点击「安装本机命令」才会安装。Linux 和 macOS 的入口为 `~/.local/bin/orca-qq-wechat-bridge`，配套文件位于 `~/.local/share/orca-qq-wechat-bridge`。可在同一区域卸载；卸载会保留用户修改过的文件和插件状态。Windows 命令见 [Windows 使用说明](WINDOWS.md)。
 
 ```bash
 ~/.local/bin/orca-qq-wechat-bridge health
 ~/.local/bin/orca-qq-wechat-bridge status
 ```
 
-在目标频道开启「允许本机命令向已配对联系人发送」后，CLI 可以代发文本或附带的本机文件。
+在目标渠道开启「允许本机命令向已配对联系人发送」后，Orca Bot、Agent 或本机脚本可调用本机命令，主动发送文本或附带本机文件。
 
 ```bash
 ~/.local/bin/orca-qq-wechat-bridge send weixin owner --text '周报已生成'
@@ -64,7 +64,7 @@ orca-ide plugin dev load . --environment local --json
 
 QQ 代发使用最近一条有效的已配对私聊消息。插件将回复窗口设为 55 分钟，每条私聊消息最多回复 4 次。
 
-出站附件须先放到面板显示的 `outbox` 目录中（Linux/macOS 默认为 `~/.local/state/orca-qq-wechat-bridge/outbox`，Windows 默认为 `%LOCALAPPDATA%\OrcaQQWeChatBridge\outbox`）。终端的 `--file` 和 Bot 的 `[IM_FILE:/绝对路径]` 都只接受该目录中的文件。附件须为当前用户拥有的普通文件。微信单个文件上限为 20 MiB，QQ 默认为 3,700,000 字节。
+出站附件须先放到面板显示的 `outbox` 目录中（Linux/macOS 默认为 `~/.local/state/orca-qq-wechat-bridge/outbox`，Windows 默认为 `%LOCALAPPDATA%\OrcaQQWeChatBridge\outbox`）。调用本机命令主动发送时，用 `--file` 指定附件；Bot 在桥接会话中回复时，用 `[IM_FILE:/绝对路径]` 标注附件。两种方式都只接受该目录中的文件。附件须为当前用户拥有的普通文件。微信单个文件上限为 20 MiB，QQ 默认为 3,700,000 字节。
 
 ## 开发
 

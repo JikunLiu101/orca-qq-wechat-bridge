@@ -1,6 +1,6 @@
 # Windows 使用说明
 
-本机命令需要 Node.js 22.18 或更高版本。在插件面板点击「安装本机命令」，入口会写入当前用户的 `%LOCALAPPDATA%\OrcaQQWeChatBridge\orca-qq-wechat-bridge.cmd`。点击「卸载本机命令」会保留状态和用户文件。发送附件前，请将文件放在该目录下的 `outbox` 中。附件须归当前 Windows 用户所有；如果文件由管理员权限的进程创建、所有者是 Administrators 组，请用当前用户的普通进程重新创建文件。
+本机命令需要 Node.js 22.18 或更高版本。在插件面板的「主动发送命令」区点击「安装本机命令」，入口会写入当前用户的 `%LOCALAPPDATA%\OrcaQQWeChatBridge\orca-qq-wechat-bridge.cmd`。点击「卸载本机命令」会保留状态和用户文件。Orca Bot、Agent 或本机脚本通过本机命令发送附件时，先将文件放在该目录下的 `outbox` 中，再使用 `--file` 指定文件。附件须归当前 Windows 用户所有；如果文件由管理员权限的进程创建、所有者是 Administrators 组，需以当前用户的普通进程重新创建文件。
 
 插件已包含运行依赖。通过 Orca 的开发插件入口加载源码目录，核对权限后批准运行。
 

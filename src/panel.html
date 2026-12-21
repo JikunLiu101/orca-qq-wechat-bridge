@@ -355,10 +355,10 @@
     </section>
 
     <section class="fields" aria-labelledby="local-command-title">
-      <h2 id="local-command-title">本机命令</h2>
-      <p class="status">需要从终端发送消息时，可手动安装。安装位置：</p>
+      <h2 id="local-command-title">主动发送命令</h2>
+      <p class="status">供 Orca Bot、Agent 或本机脚本调用。安装命令并开启目标渠道的本机发送权限后，可向该渠道的已配对联系人主动发送消息。安装位置：</p>
       <ul id="local-command-paths"></ul>
-      <p class="status">出站附件请先放到 <code id="outbox-path"></code>。</p>
+      <p class="status">通过本机命令发送附件时，先将文件放到 <code id="outbox-path"></code>，再使用 <code>--file</code> 指定文件。</p>
       <div class="diagnostic-row">
         <button id="wrapper-install">安装本机命令</button>
         <button id="wrapper-uninstall" class="quiet">卸载本机命令</button>
