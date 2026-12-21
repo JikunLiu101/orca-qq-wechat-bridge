@@ -78,9 +78,3 @@ npm run typecheck
 npm test
 orca-ide plugin validate .
 ```
-
-迁移前的私有 RPC 实现仅归档在 [archive/bot-runtime-private-rpc.ts](archive/bot-runtime-private-rpc.ts)，不参与编译。
-
-## 许可证
-
-项目使用 MIT 许可证，见 [LICENSE](LICENSE)。第三方组件及其许可证见 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES)。运行时依赖已随插件打包。
