@@ -1,3 +1,0 @@
-#!/bin/sh
-# Managed by Orca IM Bridge
-exec node "$HOME/.local/share/orca-im-plugin/src/cli.ts" "$@"

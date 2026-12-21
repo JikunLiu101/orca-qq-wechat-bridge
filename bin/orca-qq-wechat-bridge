@@ -1,0 +1,3 @@
+#!/bin/sh
+# Managed by Orca QQ WeChat Bridge
+exec node "$HOME/.local/share/orca-qq-wechat-bridge/src/cli.ts" "$@"

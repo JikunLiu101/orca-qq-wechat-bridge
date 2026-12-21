@@ -246,8 +246,8 @@ export class Bridge {
       },
       fallbackSaved: this.fallbackSaved,
       localCommand: {
-        paths: onWindows ? [join(dataDirectory(), 'orca-im-bridge.cmd'), dataDirectory()]
-          : [join(homedir(), '.local/bin/orca-im-bridge'), join(homedir(), '.local/share/orca-im-plugin')],
+        paths: onWindows ? [join(dataDirectory(), 'orca-qq-wechat-bridge.cmd'), dataDirectory()]
+          : [join(homedir(), '.local/bin/orca-qq-wechat-bridge'), join(homedir(), '.local/share/orca-qq-wechat-bridge')],
         outbox: outboundDirectory(this.directory)
       },
       qr: this.qr, qqQr: this.qqQr, pairingCode: this.routes.qq.pairingCode,

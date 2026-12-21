@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "qq-wechat-bridge",
   "name": "QQ & WeChat Bridge (Unofficial)",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Unofficial third-party bridge for WeChat iLink and QQ Bot, not affiliated with or endorsed by Orca or Tencent.",
   "cover": {
     "path": "docs/images/cover-dark.jpg",

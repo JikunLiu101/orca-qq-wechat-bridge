@@ -29,8 +29,8 @@ try {
     lastError: null, reconnects: 0, turn: null, pending: 0, outboundAllowed: true
   }
   const localCommand = {
-    paths: ['/home/example/.local/bin/orca-im-bridge', '/home/example/.local/share/orca-im-plugin'],
-    outbox: '/home/example/.local/state/orca-im-plugin/outbox'
+    paths: ['/home/example/.local/bin/orca-qq-wechat-bridge', '/home/example/.local/share/orca-qq-wechat-bridge'],
+    outbox: '/home/example/.local/state/orca-qq-wechat-bridge/outbox'
   }
   const snapshot = (revision, protection = 'os-keyring') => ({
     revision, workerSession: 'ui-test', botOptions: [{ value: 'bot-a', label: 'Bot A' }],

@@ -8,7 +8,7 @@ class Socket extends EventTarget {
   send(value: string) { this.sent.push(JSON.parse(value)) }
   close() {}
   receive(value: unknown) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) })) }
-  closeWith(code: number) { this.dispatchEvent(new CloseEvent('close', { code })) }
+  closeWith(code: number) { this.dispatchEvent(Object.assign(new Event('close'), { code })) }
 }
 afterEach(() => vi.useRealTimers())
 test('heartbeat without ACK and malformed packets end the connection', async () => {

@@ -43,26 +43,28 @@ orca-ide plugin dev load . --environment local --json
 
 ## 本机命令
 
-命令行工具需要 Node.js 22.18 或更高版本。打开插件面板的「本机命令」区，点击「安装本机命令」才会安装。Linux 和 macOS 的入口为 `~/.local/bin/orca-im-bridge`，配套文件位于 `~/.local/share/orca-im-plugin`。可在同一区域卸载；卸载会保留用户修改过的文件和插件状态。Windows 命令见 [Windows 使用说明](WINDOWS.md)。
+从旧版升级时，0.3.0 使用新的本机命令及状态目录，旧状态会保留，但不会自动迁移。请在面板重新安装本机命令，更新脚本中的命令和附件路径；如新面板未显示原绑定，请重新绑定渠道。
+
+命令行工具需要 Node.js 22.18 或更高版本。打开插件面板的「本机命令」区，点击「安装本机命令」才会安装。Linux 和 macOS 的入口为 `~/.local/bin/orca-qq-wechat-bridge`，配套文件位于 `~/.local/share/orca-qq-wechat-bridge`。可在同一区域卸载；卸载会保留用户修改过的文件和插件状态。Windows 命令见 [Windows 使用说明](WINDOWS.md)。
 
 ```bash
-~/.local/bin/orca-im-bridge health
-~/.local/bin/orca-im-bridge status
+~/.local/bin/orca-qq-wechat-bridge health
+~/.local/bin/orca-qq-wechat-bridge status
 ```
 
 在目标频道开启「允许本机命令向已配对联系人发送」后，CLI 可以代发文本或附带的本机文件。
 
 ```bash
-~/.local/bin/orca-im-bridge send weixin owner --text '周报已生成'
-~/.local/bin/orca-im-bridge send qq owner --text-file ./message.md --file "$HOME/.local/state/orca-im-plugin/outbox/example.png" --wait 2000
-~/.local/bin/orca-im-bridge receipt qq '<job-id>'
+~/.local/bin/orca-qq-wechat-bridge send weixin owner --text '周报已生成'
+~/.local/bin/orca-qq-wechat-bridge send qq owner --text-file ./message.md --file "$HOME/.local/state/orca-qq-wechat-bridge/outbox/example.png" --wait 2000
+~/.local/bin/orca-qq-wechat-bridge receipt qq '<job-id>'
 ```
 
 `--text` 和 `--text-file` 二选一，值为 `-` 时从标准输入读取。发送命令默认等待 5 秒，使用 `--no-wait` 可立即返回。用返回的任务 ID 查询回执。状态为 `uncertain` 时，先核对收件情况再决定是否补发。
 
 QQ 代发使用最近一条有效的已配对私聊消息。插件将回复窗口设为 55 分钟，每条私聊消息最多回复 4 次。
 
-出站附件须先放到面板显示的 `outbox` 目录中（Linux/macOS 默认为 `~/.local/state/orca-im-plugin/outbox`，Windows 默认为 `%LOCALAPPDATA%\OrcaIMBridge\outbox`）。终端的 `--file` 和 Bot 的 `[IM_FILE:/绝对路径]` 都只接受该目录中的文件。附件须为当前用户拥有的普通文件。微信单个文件上限为 20 MiB，QQ 默认为 3,700,000 字节。
+出站附件须先放到面板显示的 `outbox` 目录中（Linux/macOS 默认为 `~/.local/state/orca-qq-wechat-bridge/outbox`，Windows 默认为 `%LOCALAPPDATA%\OrcaQQWeChatBridge\outbox`）。终端的 `--file` 和 Bot 的 `[IM_FILE:/绝对路径]` 都只接受该目录中的文件。附件须为当前用户拥有的普通文件。微信单个文件上限为 20 MiB，QQ 默认为 3,700,000 字节。
 
 ## 开发
 

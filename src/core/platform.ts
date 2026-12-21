@@ -6,23 +6,27 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
+const bridgeName = 'orca-qq-wechat-bridge'
+const unixSocketMaxBytes = 103
 export const onWindows = process.platform === 'win32'
 
 export function dataDirectory() {
-  return onWindows ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'OrcaIMBridge')
-    : join(homedir(), '.local', 'state', 'orca-im-plugin')
+  return onWindows ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'OrcaQQWeChatBridge')
+    : join(homedir(), '.local', 'state', bridgeName)
 }
 
 export function socketPath() {
   const path = join(dataDirectory(), 'worker.sock')
   if (onWindows) return join(dataDirectory(), 'pipe.json')
-  if (Buffer.byteLength(path) <= 103) return path
-  const root = process.platform === 'darwin' ? '/tmp' : tmpdir()
-  return join(root, 'orca-im-' + process.getuid!(), 'worker.sock')
+  if (Buffer.byteLength(path) <= unixSocketMaxBytes) return path
+  const directory = `${bridgeName}-${process.getuid!()}`
+  const fallback = join(tmpdir(), directory, 'worker.sock')
+  if (process.platform !== 'darwin' && Buffer.byteLength(fallback) <= unixSocketMaxBytes) return fallback
+  return join('/tmp', directory, 'worker.sock')
 }
 
 export function pipeAddress(id: string) {
-  return '\\\\.\\pipe\\orca-im-' + id
+  return '\\\\.\\pipe\\orca-qq-wechat-bridge-' + id
 }
 
 export function guardAddress(path: string) {
@@ -32,9 +36,9 @@ export function guardAddress(path: string) {
 
 const aclScript = `
 $ErrorActionPreference = 'Stop'
-$p = $env:ORCA_IM_ACL_PATH
+$p = $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-if ($env:ORCA_IM_ACL_CREATE -eq '1' -and -not (Test-Path -LiteralPath $p)) {
+if ($env:ORCA_QQ_WECHAT_BRIDGE_ACL_CREATE -eq '1' -and -not (Test-Path -LiteralPath $p)) {
   $acl = [System.Security.AccessControl.DirectorySecurity]::new()
   $acl.SetOwner($sid)
   $acl.SetAccessRuleProtection($true, $false)
@@ -46,7 +50,7 @@ $item = Get-Item -Force -LiteralPath $p
 if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Unexpected reparse point' }
 $acl = Get-Acl -LiteralPath $p
 if ($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { throw 'Unexpected owner' }
-if ($env:ORCA_IM_ACL_CREATE -eq 'owner') { exit 0 }
+if ($env:ORCA_QQ_WECHAT_BRIDGE_ACL_CREATE -eq 'owner') { exit 0 }
 if ($item.PSIsContainer -and -not $acl.AreAccessRulesProtected) { throw 'Expected protected directory ACL' }
 foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
   if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value) { throw 'Unexpected access' }
@@ -71,23 +75,23 @@ async function runAclScript(script: string, options: Record<string, string>) {
 
 export function windowsPrivate(path: string, mode: boolean | 'owner' = false) {
   return runAclScript(aclScript, {
-    ORCA_IM_ACL_PATH: path, ORCA_IM_ACL_CREATE: mode === true ? '1' : mode === 'owner' ? mode : '0'
+    ORCA_QQ_WECHAT_BRIDGE_ACL_PATH: path, ORCA_QQ_WECHAT_BRIDGE_ACL_CREATE: mode === true ? '1' : mode === 'owner' ? mode : '0'
   })
 }
 
 async function runPipeAcl(path: string, operation: string) {
   const source = await readFile(new URL('../../scripts/windows-pipe-acl.ps1', import.meta.url), 'utf8')
-  await runAclScript(`$ErrorActionPreference = 'Stop'\n${source}\n${operation}\n`, { ORCA_IM_ACL_PATH: path })
+  await runAclScript(`$ErrorActionPreference = 'Stop'\n${source}\n${operation}\n`, { ORCA_QQ_WECHAT_BRIDGE_ACL_PATH: path })
 }
 
 export function secureWindowsPipe(path: string) {
-  return runPipeAcl(path, 'Assert-OrcaPrivatePipe $env:ORCA_IM_ACL_PATH -Restrict')
+  return runPipeAcl(path, 'Assert-OrcaPrivatePipe $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH -Restrict')
 }
 
 export function windowsPrivatePipeState(path: string, restrict: boolean) {
   return runPipeAcl(path, restrict
-    ? 'Protect-OrcaPipeState $env:ORCA_IM_ACL_PATH'
-    : 'Assert-OrcaPrivatePipeState $env:ORCA_IM_ACL_PATH')
+    ? 'Protect-OrcaPipeState $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH'
+    : 'Assert-OrcaPrivatePipeState $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH')
 }
 
 export const windowsOwned = (path: string) => windowsPrivate(path, 'owner').then(() => true, () => false)

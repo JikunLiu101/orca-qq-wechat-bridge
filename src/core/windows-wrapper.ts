@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile, link } from 'node:fs
 import { dirname, join } from 'node:path'
 import { dataDirectory, privateDirectory } from './persistence.ts'
 
-const entry = '@echo off\r\nrem Managed by Orca IM Bridge\r\nnode "%~dp0src\\cli.ts" %*\r\n'
+const entry = '@echo off\r\nrem Managed by Orca QQ WeChat Bridge\r\nnode "%~dp0src\\cli.ts" %*\r\n'
 const sources = ['scripts/windows-pipe-acl.ps1', 'src/cli.ts', 'src/core/outbound-rpc.ts', 'src/core/persistence.ts',
   'src/core/platform.ts', 'src/core/media.ts', 'src/channels/qq/policy.ts', 'src/channels/qq/access.ts', 'vendor/proper-lockfile.mjs',
   'vendor/licenses/graceful-fs-BlueOak-1.0.0.txt', 'vendor/licenses/proper-lockfile-MIT.txt',
@@ -29,7 +29,7 @@ const files = [...sources.map(source => [source, source] as const), ['scripts/cl
 
 export async function installWindowsWrapper(directory = dataDirectory()) {
   await privateDirectory(directory)
-  const destination = join(directory, 'orca-im-bridge.cmd')
+  const destination = join(directory, 'orca-qq-wechat-bridge.cmd')
   await install(destination, Buffer.from(entry), true, true)
   for (const [source, target] of files) {
     await safeParents(directory, target)
@@ -41,7 +41,7 @@ export async function installWindowsWrapper(directory = dataDirectory()) {
 export async function uninstallWindowsWrapper(directory = dataDirectory()) {
   if (!await location(directory)) return
   await privateDirectory(directory)
-  const destination = join(directory, 'orca-im-bridge.cmd')
+  const destination = join(directory, 'orca-qq-wechat-bridge.cmd')
   await install(destination, Buffer.from(entry), true, true)
   for (const [source, target] of files) {
     await safeParents(directory, target)
@@ -62,7 +62,7 @@ async function install(path: string, contents: Buffer, launcher = false, verify 
   if (info) {
     const previous = await readFile(path)
     if (previous.equals(contents)) return
-    if (launcher && previous.toString().split(/\r?\n/)[1] !== 'rem Managed by Orca IM Bridge') {
+    if (launcher && previous.toString().split(/\r?\n/)[1] !== 'rem Managed by Orca QQ WeChat Bridge') {
       throw new Error('Unrelated CLI entry already exists')
     }
   }

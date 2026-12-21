@@ -1,5 +1,5 @@
 param(
-  [string]$StatePath = (Join-Path $env:LOCALAPPDATA 'OrcaIMBridge\pipe.json'),
+  [string]$StatePath = (Join-Path $env:LOCALAPPDATA 'OrcaQQWeChatBridge\pipe.json'),
   [string]$PipePath,
   [ValidateRange(0, 300)][int]$WaitSeconds = 0,
   [switch]$SelfTestOnly
@@ -57,7 +57,7 @@ $id = [Guid]::Empty
 if ($state.id -isnot [string] -or -not [Guid]::TryParseExact($state.id, 'D', [ref]$id)) {
   throw 'pipe.json has no valid pipe id'
 }
-$publishedPipe = "\\.\pipe\orca-im-$id"
+$publishedPipe = "\\.\pipe\orca-qq-wechat-bridge-$id"
 if ($PipePath -and $PipePath -ne $publishedPipe) { throw 'Pipe path does not match pipe.json' }
 Assert-OrcaPrivatePipe $publishedPipe
 Write-Host 'PASS: pipe.json and the published kernel pipe are protected and grant full access only to the current user.'

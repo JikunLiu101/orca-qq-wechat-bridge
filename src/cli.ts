@@ -7,10 +7,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isChannel, isJobId, parseRequest, rpcRequest, type Request, type Response } from './core/outbound-rpc.ts'
 import { socketPath } from './core/persistence.ts'
 
-const help = `orca-im-bridge health
-orca-im-bridge status
-orca-im-bridge receipt <weixin|qq> <job-id>
-orca-im-bridge send <weixin|qq> owner [--text <text> | --text-file <path>] [--file <path>]... [--wait <ms> | --no-wait]
+const help = `orca-qq-wechat-bridge health
+orca-qq-wechat-bridge status
+orca-qq-wechat-bridge receipt <weixin|qq> <job-id>
+orca-qq-wechat-bridge send <weixin|qq> owner [--text <text> | --text-file <path>] [--file <path>]... [--wait <ms> | --no-wait]
 
 Use --text - or --text-file - to read UTF-8 from stdin.
 Wait up to 5000 ms for a final receipt by default. Use --no-wait or --wait 0 to return immediately.`

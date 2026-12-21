@@ -2,8 +2,8 @@
 set -eu
 
 repo="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
-data="$HOME/.local/share/orca-im-plugin"
-entry="$HOME/.local/bin/orca-im-bridge"
+data="$HOME/.local/share/orca-qq-wechat-bridge"
+entry="$HOME/.local/bin/orca-qq-wechat-bridge"
 
 operation=${1:-}
 if [ "$#" -gt 1 ] || { [ -n "$operation" ] && [ "$operation" != --uninstall ]; }; then
@@ -13,8 +13,8 @@ fi
 
 managed_entry() {
   [ ! -L "$entry" ] && [ -f "$entry" ] && {
-    [ "$(sed -n '2{p;q;}' "$entry")" = '# Managed by Orca IM Bridge' ] ||
-      printf '%s\n' '#!/bin/sh' 'exec node "$HOME/.local/share/orca-im-plugin/src/cli.ts" "$@"' |
+    [ "$(sed -n '2{p;q;}' "$entry")" = '# Managed by Orca QQ WeChat Bridge' ] ||
+      printf '%s\n' '#!/bin/sh' 'exec node "$HOME/.local/share/orca-qq-wechat-bridge/src/cli.ts" "$@"' |
         cmp -s "$entry" -
   }
 }
@@ -22,13 +22,13 @@ managed_entry() {
 for directory in "$HOME/.local" "$HOME/.local/bin" "$HOME/.local/share" "$data" \
     "$data/src" "$data/src/core" "$data/src/channels" "$data/src/channels/qq" "$data/vendor" "$data/vendor/licenses"; do
   if [ -L "$directory" ] || { [ -e "$directory" ] && [ ! -d "$directory" ]; }; then
-    printf '%s\n' "Cannot manage orca-im-bridge: expected a real directory at $directory." >&2
+    printf '%s\n' "Cannot manage orca-qq-wechat-bridge: expected a real directory at $directory." >&2
     exit 1
   fi
 done
 
 if { [ -e "$entry" ] || [ -L "$entry" ]; } && ! managed_entry; then
-  printf '%s\n' "Cannot manage orca-im-bridge: unrelated file or link already exists at $entry." >&2
+  printf '%s\n' "Cannot manage orca-qq-wechat-bridge: unrelated file or link already exists at $entry." >&2
   exit 1
 fi
 
@@ -53,7 +53,7 @@ copy_if_changed() {
   if [ "$destination" = "$entry" ]; then
     if [ -e "$entry" ] || [ -L "$entry" ]; then
       if ! managed_entry; then
-        printf '%s\n' "Cannot update orca-im-bridge: unrelated file or link at $entry." >&2
+        printf '%s\n' "Cannot update orca-qq-wechat-bridge: unrelated file or link at $entry." >&2
         exit 1
       fi
       mv -f "$temporary" "$entry"
@@ -95,5 +95,5 @@ if [ "$operation" = --uninstall ]; then
     rmdir "$directory" 2>/dev/null || :
   done
 else
-  copy_if_changed "$repo/bin/orca-im-bridge" "$entry" 0755
+  copy_if_changed "$repo/bin/orca-qq-wechat-bridge" "$entry" 0755
 fi

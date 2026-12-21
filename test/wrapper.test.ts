@@ -15,16 +15,17 @@ const repo = fileURLToPath(new URL('../', import.meta.url))
 const execute = (path: string, args: string[], home: string) =>
   execFileSync(path, args, { env: { ...process.env, HOME: home }, stdio: ['ignore', 'pipe', 'pipe'] }).toString()
 const install = (root: string, home: string) => execute('sh', [join(root, 'bin/install-wrapper')], home)
+const unixTest = test.skipIf(process.platform === 'win32')
 
-test('installs, skips identical files and updates a managed CLI from a moved plugin', async () => {
+unixTest('installs, skips identical files and updates a managed CLI from a moved plugin', async () => {
   const home = await mkdtemp(join(tmpdir(), 'im-wrapper-'))
-  const entry = join(home, '.local/bin/orca-im-bridge')
-  const cli = join(home, '.local/share/orca-im-plugin/src/cli.ts')
+  const entry = join(home, '.local/bin/orca-qq-wechat-bridge')
+  const cli = join(home, '.local/share/orca-qq-wechat-bridge/src/cli.ts')
   try {
     install(repo, home)
-    expect(await readFile(join(home, '.local/share/orca-im-plugin/THIRD-PARTY-NOTICES'), 'utf8'))
+    expect(await readFile(join(home, '.local/share/orca-qq-wechat-bridge/THIRD-PARTY-NOTICES'), 'utf8'))
       .toContain('proper-lockfile 4.1.2')
-    expect(await readFile(join(home, '.local/share/orca-im-plugin/vendor/licenses/proper-lockfile-MIT.txt'), 'utf8'))
+    expect(await readFile(join(home, '.local/share/orca-qq-wechat-bridge/vendor/licenses/proper-lockfile-MIT.txt'), 'utf8'))
       .toContain('MIT License')
     expect(execute(entry, ['--help'], home)).toContain('--text-file')
     const before = await Promise.all([lstat(entry), lstat(cli)])
@@ -44,7 +45,7 @@ test('installs, skips identical files and updates a managed CLI from a moved plu
     await cp(join(repo, 'vendor'), join(moved, 'vendor'), { recursive: true })
     await cp(join(repo, 'THIRD-PARTY-NOTICES'), join(moved, 'THIRD-PARTY-NOTICES'))
     await writeFile(join(moved, 'src/cli.ts'), 'console.log("new CLI");\n')
-    await writeFile(join(moved, 'bin/orca-im-bridge'),
+    await writeFile(join(moved, 'bin/orca-qq-wechat-bridge'),
       (await readFile(entry, 'utf8')).replace('exec node', '# New wrapper\nexec node'))
     install(moved, home)
     expect(execute(entry, ['--help'], home)).toContain('new CLI')
@@ -54,10 +55,10 @@ test('installs, skips identical files and updates a managed CLI from a moved plu
   }
 })
 
-test('recognizes the previous wrapper and preserves unrelated files and links', async () => {
+unixTest('recognizes an unmarked wrapper and preserves unrelated files and links', async () => {
   const home = await mkdtemp(join(tmpdir(), 'im-wrapper-conflict-'))
-  const entry = join(home, '.local/bin/orca-im-bridge')
-  const old = join(home, '.local/bin/orca-im')
+  const entry = join(home, '.local/bin/orca-qq-wechat-bridge')
+  const old = join(home, '.local/bin/another-command')
   try {
     await mkdir(join(home, '.local/bin'), { recursive: true })
     await writeFile(old, 'separate tool')
@@ -71,31 +72,31 @@ test('recognizes the previous wrapper and preserves unrelated files and links', 
     expect(await readFile(old, 'utf8')).toBe('separate tool')
 
     await rm(entry)
-    const original = (await readFile(join(repo, 'bin/orca-im-bridge'), 'utf8'))
-      .replace('# Managed by Orca IM Bridge\n', '')
+    const original = (await readFile(join(repo, 'bin/orca-qq-wechat-bridge'), 'utf8'))
+      .replace('# Managed by Orca QQ WeChat Bridge\n', '')
     await writeFile(entry, original)
     install(repo, home)
-    expect(await readFile(entry, 'utf8')).toContain('# Managed by Orca IM Bridge')
+    expect(await readFile(entry, 'utf8')).toContain('# Managed by Orca QQ WeChat Bridge')
     expect(execute(entry, ['--help'], home)).toContain('--wait')
   } finally {
     await rm(home, { recursive: true, force: true })
   }
 })
 
-test('Unix CLI install is ESM-local and leaves a missing-type parent package untouched', async () => {
+unixTest('Unix CLI install is ESM-local and leaves a missing-type parent package untouched', async () => {
   const home = await mkdtemp(join(tmpdir(), 'im-wrapper-esm-'))
   const parentPackage = join(home, 'package.json')
   const originalParent = '{"name":"isolated-home"}\n'
   try {
     await writeFile(parentPackage, originalParent)
     install(repo, home)
-    const result = spawnSync(join(home, '.local/bin/orca-im-bridge'), ['--help'], {
+    const result = spawnSync(join(home, '.local/bin/orca-qq-wechat-bridge'), ['--help'], {
       env: { ...process.env, HOME: home }, encoding: 'utf8'
     })
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('--text-file')
     expect(result.stderr).not.toContain('MODULE_TYPELESS_PACKAGE_JSON')
-    expect(await readFile(join(home, '.local/share/orca-im-plugin/package.json'), 'utf8'))
+    expect(await readFile(join(home, '.local/share/orca-qq-wechat-bridge/package.json'), 'utf8'))
       .toContain('"type": "module"')
     expect(await readFile(parentPackage, 'utf8')).toBe(originalParent)
   } finally {
@@ -122,24 +123,24 @@ test('Windows CLI install adds a local ESM package without changing parent metad
     await writeFile(join(cliRoot, 'state.json'), '{"saved":true}')
     await writeFile(join(cliRoot, 'src/cli.ts'), 'user edits')
     await uninstallWindowsWrapper(cliRoot)
-    await expect(lstat(join(cliRoot, 'orca-im-bridge.cmd'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(lstat(join(cliRoot, 'orca-qq-wechat-bridge.cmd'))).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(lstat(join(cliRoot, 'src/core/media.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(join(cliRoot, 'state.json'), 'utf8')).toBe('{"saved":true}')
     expect(await readFile(join(cliRoot, 'src/cli.ts'), 'utf8')).toBe('user edits')
-    await writeFile(join(cliRoot, 'orca-im-bridge.cmd'), 'unrelated')
+    await writeFile(join(cliRoot, 'orca-qq-wechat-bridge.cmd'), 'unrelated')
     await expect(uninstallWindowsWrapper(cliRoot)).rejects.toThrow('Unrelated CLI entry')
-    expect(await readFile(join(cliRoot, 'orca-im-bridge.cmd'), 'utf8')).toBe('unrelated')
+    expect(await readFile(join(cliRoot, 'orca-qq-wechat-bridge.cmd'), 'utf8')).toBe('unrelated')
   } finally {
     await rm(home, { recursive: true, force: true })
   }
 })
 
-test.skipIf(process.platform === 'win32')('activation does not write the wrapper; only explicit panel actions install and uninstall it', async () => {
+unixTest('activation does not write the wrapper; only explicit panel actions install and uninstall it', async () => {
   const home = await mkdtemp(join(tmpdir(), 'im-wrapper-panel-'))
   const phonyState = join(home, 'state')
   const store = await StateStore.open(join(phonyState, 'state.json'))
-  const entry = join(home, '.local/bin/orca-im-bridge')
-  const installRoot = join(home, '.local/share/orca-im-plugin')
+  const entry = join(home, '.local/bin/orca-qq-wechat-bridge')
+  const installRoot = join(home, '.local/share/orca-qq-wechat-bridge')
   const actions = new Map<string, (input: unknown) => Promise<unknown>>()
   const socket = { stop: vi.fn().mockResolvedValue(undefined) }
   const bridge = new Bridge({
@@ -160,7 +161,7 @@ test.skipIf(process.platform === 'win32')('activation does not write the wrapper
     await expect(lstat(installRoot)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(lstat(entry)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(panel({ action: 'wrapperInstall' })).resolves.toMatchObject({ ok: true })
-    expect(await readFile(entry, 'utf8')).toContain('# Managed by Orca IM Bridge')
+    expect(await readFile(entry, 'utf8')).toContain('# Managed by Orca QQ WeChat Bridge')
     await writeFile(join(installRoot, 'my-file.txt'), 'unrelated')
     await writeFile(join(installRoot, 'src/cli.ts'), 'modified by user')
     await symlink(join(installRoot, 'my-file.txt'), join(installRoot, 'other-link'))
