@@ -90,8 +90,10 @@ unixTest('Unix CLI install is ESM-local and leaves a missing-type parent package
   try {
     await writeFile(parentPackage, originalParent)
     install(repo, home)
+    const aliasedHome = join(home, 'alias')
+    await symlink(home, aliasedHome, 'dir')
     const result = spawnSync(join(home, '.local/bin/orca-qq-wechat-bridge'), ['--help'], {
-      env: { ...process.env, HOME: home }, encoding: 'utf8'
+      env: { ...process.env, HOME: aliasedHome }, encoding: 'utf8'
     })
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('--text-file')
@@ -116,7 +118,11 @@ test('Windows CLI install adds a local ESM package without changing parent metad
     expect(await readFile(join(cliRoot, 'THIRD-PARTY-NOTICES'), 'utf8')).toContain('proper-lockfile 4.1.2')
     expect(await readFile(join(cliRoot, 'vendor/licenses/proper-lockfile-MIT.txt'), 'utf8')).toContain('MIT License')
     expect(await readFile(parentPackage, 'utf8')).toBe(originalParent)
-    const result = spawnSync('node', [join(cliRoot, 'src/cli.ts'), '--help'], { encoding: 'utf8' })
+    const result = process.platform === 'win32'
+      ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'orca-qq-wechat-bridge.cmd', '--help'],
+        { cwd: cliRoot, encoding: 'utf8', timeout: 10_000 })
+      : spawnSync(process.execPath, [join(cliRoot, 'src/cli.ts'), '--help'], { encoding: 'utf8', timeout: 10_000 })
+    expect(result.error).toBeUndefined()
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('--text-file')
     expect(result.stderr).not.toContain('MODULE_TYPELESS_PACKAGE_JSON')

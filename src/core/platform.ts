@@ -38,7 +38,7 @@ const aclScript = `
 $ErrorActionPreference = 'Stop'
 $p = $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-if ($env:ORCA_QQ_WECHAT_BRIDGE_ACL_CREATE -eq '1' -and -not (Test-Path -LiteralPath $p)) {
+if ($env:ORCA_QQ_WECHAT_BRIDGE_ACL_CREATE -eq '1' -and -not [System.IO.Directory]::Exists($p)) {
   $acl = [System.Security.AccessControl.DirectorySecurity]::new()
   $acl.SetOwner($sid)
   $acl.SetAccessRuleProtection($true, $false)
@@ -46,12 +46,17 @@ if ($env:ORCA_QQ_WECHAT_BRIDGE_ACL_CREATE -eq '1' -and -not (Test-Path -LiteralP
     $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
   [void][System.IO.Directory]::CreateDirectory($p, $acl)
 }
-$item = Get-Item -Force -LiteralPath $p
-if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Unexpected reparse point' }
-$acl = Get-Acl -LiteralPath $p
+$attributes = [System.IO.File]::GetAttributes($p)
+if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Unexpected reparse point' }
+$isDirectory = ($attributes -band [System.IO.FileAttributes]::Directory) -ne 0
+$acl = if ($isDirectory) {
+  [System.IO.Directory]::GetAccessControl($p)
+} else {
+  [System.IO.File]::GetAccessControl($p)
+}
 if ($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) { throw 'Unexpected owner' }
 if ($env:ORCA_QQ_WECHAT_BRIDGE_ACL_CREATE -eq 'owner') { exit 0 }
-if ($item.PSIsContainer -and -not $acl.AreAccessRulesProtected) { throw 'Expected protected directory ACL' }
+if ($isDirectory -and -not $acl.AreAccessRulesProtected) { throw 'Expected protected directory ACL' }
 foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
   if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value) { throw 'Unexpected access' }
 }
@@ -79,19 +84,21 @@ export function windowsPrivate(path: string, mode: boolean | 'owner' = false) {
   })
 }
 
-async function runPipeAcl(path: string, operation: string) {
+async function runWindowsAclOperation(path: string, operation: string) {
   const source = await readFile(new URL('../../scripts/windows-pipe-acl.ps1', import.meta.url), 'utf8')
   await runAclScript(`$ErrorActionPreference = 'Stop'\n${source}\n${operation}\n`, { ORCA_QQ_WECHAT_BRIDGE_ACL_PATH: path })
 }
 
 export function secureWindowsPipe(path: string) {
-  return runPipeAcl(path, 'Assert-OrcaPrivatePipe $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH -Restrict')
+  return runWindowsAclOperation(path, 'Assert-OrcaPrivatePipe $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH -Restrict')
 }
 
-export function windowsPrivatePipeState(path: string, restrict: boolean) {
-  return runPipeAcl(path, restrict
-    ? 'Protect-OrcaPipeState $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH'
-    : 'Assert-OrcaPrivatePipeState $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH')
+export function protectWindowsStateFile(path: string) {
+  return runWindowsAclOperation(path, 'Protect-OrcaStateFile $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH')
+}
+
+export function assertWindowsPipeState(path: string) {
+  return runWindowsAclOperation(path, 'Assert-OrcaPrivateStateFile $env:ORCA_QQ_WECHAT_BRIDGE_ACL_PATH')
 }
 
 export const windowsOwned = (path: string) => windowsPrivate(path, 'owner').then(() => true, () => false)

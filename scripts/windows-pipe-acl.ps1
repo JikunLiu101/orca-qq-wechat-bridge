@@ -35,23 +35,28 @@ function Assert-OrcaPrivateDacl(
   if ($mapped -ne 0x1f01ff) { throw "$Subject DACL verification failed: expected FILE_ALL_ACCESS" }
 }
 
-function Assert-OrcaPrivatePipeState([string]$Path, $Sid = (Get-OrcaCurrentSid)) {
-  $item = Get-Item -LiteralPath $Path -Force
-  if ($item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-    throw 'Expected a regular pipe.json file'
+function Assert-OrcaRegularStateFile([string]$Path) {
+  $excluded = [System.IO.FileAttributes]'Directory, ReparsePoint'
+  if ([System.IO.File]::GetAttributes($Path) -band $excluded) {
+    throw 'Expected a regular state file'
   }
-  $binary = (Get-Acl -LiteralPath $Path).GetSecurityDescriptorBinaryForm()
-  $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($binary, 0)
-  Assert-OrcaPrivateDacl $descriptor $Sid 'pipe.json'
 }
 
-function Protect-OrcaPipeState([string]$Path) {
+function Assert-OrcaPrivateStateFile([string]$Path, $Sid = (Get-OrcaCurrentSid)) {
+  Assert-OrcaRegularStateFile $Path
+  $binary = (Get-Acl -LiteralPath $Path).GetSecurityDescriptorBinaryForm()
+  $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($binary, 0)
+  Assert-OrcaPrivateDacl $descriptor $Sid 'State file'
+}
+
+function Protect-OrcaStateFile([string]$Path) {
+  Assert-OrcaRegularStateFile $Path
   $sid = Get-OrcaCurrentSid
   $acl = [System.Security.AccessControl.FileSecurity]::new()
   $sections = [System.Security.AccessControl.AccessControlSections]'Owner, Access'
   $acl.SetSecurityDescriptorSddlForm((New-OrcaPrivateSddl $sid), $sections)
-  Set-Acl -LiteralPath $Path -AclObject $acl
-  Assert-OrcaPrivatePipeState $Path $sid
+  [System.IO.File]::SetAccessControl($Path, $acl)
+  Assert-OrcaPrivateStateFile $Path $sid
 }
 
 function Initialize-OrcaPipeSecurity {

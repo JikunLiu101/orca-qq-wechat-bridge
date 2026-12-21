@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import type { Channel, ChatMode } from '../protocol.ts'
 
 export const QUEUE_LIMIT = 64
-import { onWindows, windowsPrivate, windowsPrivatePipeState } from './platform.ts'
+import { onWindows, windowsPrivate, protectWindowsStateFile, assertWindowsPipeState } from './platform.ts'
 export { dataDirectory, socketPath } from './platform.ts'
 
 export type Media = { kind: string; url: string; key?: string; name?: string }
@@ -78,13 +78,15 @@ export async function privateDirectory(path: string) {
   }
 }
 
-export async function saveState(path: string, value: unknown, kind?: 'pipe'): Promise<void> {
+export async function saveState(path: string, value: unknown): Promise<void> {
   await privateDirectory(dirname(path))
   const temporary = `${path}.${randomUUID()}.tmp`
   const fd = await open(temporary, 'wx', 0o600)
   try {
     try {
-      if (onWindows && kind === 'pipe') await windowsPrivatePipeState(temporary, true)
+      // An elevated Windows token can give new files a group owner even in a
+      // private directory. Verify explicit user ownership before writing data.
+      if (onWindows) await protectWindowsStateFile(temporary)
       await fd.writeFile(JSON.stringify(value))
       await fd.sync()
     } finally {
@@ -107,7 +109,7 @@ export async function loadState<T>(path: string, fallback: T, kind?: 'pipe'): Pr
       throw new Error('Worker state file must be private')
     }
     if (onWindows) {
-      if (kind === 'pipe') await windowsPrivatePipeState(path, false)
+      if (kind === 'pipe') await assertWindowsPipeState(path)
       else await windowsPrivate(path)
     }
     return JSON.parse(await readFile(path, 'utf8')) as T
