@@ -125,7 +125,13 @@ export class Bridge {
   }
 
   async start() {
-    this.routes.qq.support = await SupportPolicy.open(this.directory)
+    const support = await SupportPolicy.open(this.directory)
+    // Once configured, losing the profile must never route QQ messages to a general-purpose agent.
+    if (!support && this.store.read().supportRequired) throw new Error('Missing QQ support profile')
+    if (support && !this.store.read().supportRequired) {
+      await this.store.update(state => { state.supportRequired = true })
+    }
+    this.routes.qq.support = support
     await this.initializeSettings()
     await this.refreshProtection(true)
     this.orca.commands.register('qq-wechat-bridge.status', () => this.diagnostics())

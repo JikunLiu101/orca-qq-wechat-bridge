@@ -55,6 +55,7 @@ export type ChannelData = {
 export type State = {
   version: 1
   nativeSettingsMigrated?: boolean
+  supportRequired?: boolean
   bot: string
   weixin: ChannelData
   qq: ChannelData

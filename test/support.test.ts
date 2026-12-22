@@ -48,3 +48,18 @@ test('support rejects common overrides and never downloads attachments', async (
   expect(policy.matches('other')).toBe(false)
   expect((await policy.run(question('hello'), 'someone-else', signal)).reply).toBeTruthy()
 })
+
+test('personal context is rejected before support history or inference', async () => {
+  const policy = new SupportPolicy('.', { bot: 'bot', group: 'allowed', interpreter: 'unused', digest: '' })
+  const signal = new AbortController().signal
+  for (const text of ['我家孩子叫小橙，想订阅停课通知', '我家小橙就读云朵实验小学二年级三班',
+    '小 橙 是 二 年 级 3 班 的学生', '我是小橙的家长', 'my child is called TestKid',
+    '我叫小橙', '我的联系方式是 13912345678']) {
+    const event = cleanQuestion(question(text))
+    expect(event.text).not.toMatch(/小橙|小 橙|TestKid|云朵|139123/)
+    expect((await policy.run(event, 'bot', signal)).reply).toContain('个人信息')
+  }
+  for (const text of ['我希望能按学部订阅停课通知', '孩子上课回放输入 0 后会播放最近一节课']) {
+    expect(cleanQuestion(question(text)).text).toBe(text)
+  }
+})
