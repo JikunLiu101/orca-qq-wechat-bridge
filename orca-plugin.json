@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "qq-wechat-bridge",
   "name": "QQ & WeChat Bridge (SFB)",
-  "version": "0.3.4-sfb.2",
+  "version": "0.3.4-sfb.3",
   "description": "在微信和 QQ 里与 Orca Bot 对话，也可让 Bot 主动向你发送消息。",
   "cover": {
     "path": "docs/images/cover-dark.jpg",

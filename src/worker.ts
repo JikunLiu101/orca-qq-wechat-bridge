@@ -11,6 +11,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { channels, defaultGroupMode, requestEvent, stateEvent, type Channel, type Snapshot } from './protocol.ts'
 import { outboundDirectory } from './core/media.ts'
 import { BotRuntime, type Bot } from './core/bot-runtime.ts'
+import { SupportPolicy } from './core/support.ts'
 import { ChannelRuntime } from './core/channel-runtime.ts'
 import { dataDirectory, emptyChannel, privateDirectory, recoverChannel, socketPath, StateStore } from './core/persistence.ts'
 import type { State } from './core/persistence.ts'
@@ -124,6 +125,7 @@ export class Bridge {
   }
 
   async start() {
+    this.routes.qq.support = await SupportPolicy.open(this.directory)
     await this.initializeSettings()
     await this.refreshProtection(true)
     this.orca.commands.register('qq-wechat-bridge.status', () => this.diagnostics())

@@ -14,6 +14,7 @@ import { downloadQQ } from '../channels/qq/media.ts'
 import { PASSIVE_WINDOW_SECONDS, reserveReply } from '../channels/qq/policy.ts'
 import { sendQQPart, qqParts, QQMessageUncertain } from '../channels/qq/send.ts'
 import type { QQCredentials } from '../channels/qq/token.ts'
+import { cleanQuestion, type SupportPolicy } from './support.ts'
 import { Dispatcher, waitForFinal } from './dispatcher.ts'
 import { Outbox, queueJob, UncertainDelivery } from './outbound-rpc.ts'
 import { QUEUE_LIMIT, rememberDone, type InboxItem, type Inbound, type Job, type State, type StateStore } from './persistence.ts'
@@ -30,6 +31,7 @@ type Active = {
 }
 
 export class ChannelRuntime {
+  support?: SupportPolicy
   readonly outbox: Outbox
   private dispatcher: Dispatcher<InboxItem>
   private active?: Active
@@ -244,7 +246,8 @@ export class ChannelRuntime {
       let paired = false
       let received = false
       let backpressure = false
-      for (const event of events) {
+      for (const inbound of events) {
+        const event = this.support?.matches(inbound.group) ? cleanQuestion(inbound) : inbound
         const pairCommand = this.channel === 'qq' && !event.group && event.text.startsWith('/pair ')
         if (pairCommand && challenge && event.text === `/pair ${challenge}` && !data.peer) {
           data.peer = event.peer
@@ -300,13 +303,28 @@ export class ChannelRuntime {
         throw new Error('Group routing changed')
       }
       const restricted = Boolean(event.group || event.peer !== this.data.peer)
-      if (this.command(event)) {
+      const policy = this.support?.matches(event.group) ? this.support : undefined
+      if (policy && (!item.thread || item.bot !== policy.profile.bot)) {
+        await this.finish(event, '当前群的问答配置已变化，请联系维护者。')
+        return
+      }
+      if (policy && event.text === '/status') {
+        await this.finish(event, '已连接。可以询问版本、使用方法或反馈问题。请勿发送账号和密钥。')
+        return
+      }
+      if (!policy && this.command(event)) {
         const response = await this.runCommand(item, signal)
         if (response !== undefined) await this.finish(event, response)
         return
       }
       this.state = 'pending'
       this.changed()
+      const unavailable = '暂时无法核实，未确认建单。请稍后再试，不要发送隐私或密钥。'
+      const prepared = policy ? await policy.run(event, item.bot, signal).catch(() => ({ reply: unavailable, prompt: '', key: '' })) : undefined
+      if (prepared?.reply) {
+        await this.finish(event, prepared.reply)
+        return
+      }
       const bot = (await this.runtime.bots(signal)).find(bot => bot.id === item.bot)
       if (!bot) throw new Error('Selected Bot unavailable')
       const key = event.group && item.thread
@@ -353,7 +371,7 @@ export class ChannelRuntime {
         }
       }
       const missed = event.media.length - attachments.length
-      const prompt = operation?.prompt ?? [
+      const prompt = operation?.prompt ?? prepared?.prompt ?? [
         '此消息来自已配对的 IM。请在本轮直接回复正文。',
         `附带本地文件时，先放到 ${outboundDirectory(this.directory)}，再使用 [IM_FILE:/绝对路径] 标签。`,
         restricted ? this.identity(event, item.thread?.mode === 'group') : '',
@@ -380,6 +398,15 @@ export class ChannelRuntime {
         this.state = state
         this.changed()
       })
+      if (policy && prepared?.key) {
+        if (!this.allowed(this.data, event) || !event.group || !item.thread ||
+            !currentThread(groupFor(this.data, event.group), item.thread)) throw new Error('QQ target changed')
+        const reviewed = !operation?.prompt || operation.prompt === prepared.prompt
+          ? await policy.run(event, item.bot, signal, { text: final.text, key: prepared.key }).catch(() => ({ reply: unavailable }))
+          : { reply: unavailable }
+        await this.finish(event, reviewed.reply ?? unavailable)
+        return
+      }
       const files: string[] = []
       const tags = /\[IM_FILE:([^\]\r\n]{1,4096})\]/g
       const seen = new Set<string>()
