@@ -1,11 +1,13 @@
-# QQ & WeChat Bridge (Unofficial)
+# QQ & WeChat Bridge
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-dark.jpg">
   <img alt="QQ & WeChat Bridge" src="docs/images/cover-light.jpg" width="100%">
 </picture>
 
-在微信和 QQ 中与本机 Orca Bot 对话。两个渠道可以分别选择 Bot，也可以单独启动或停止。这是连接微信 iLink 和 QQ Bot 的非官方第三方插件，与 Orca 或腾讯无隶属关系，也未获其背书。
+在微信和 QQ 中与本机 Orca Bot 对话。两个渠道可以分别选择 Bot，也可以单独启动或停止。
+
+QQ 使用腾讯 QQ 机器人开放平台接口，微信使用微信提供的 iLink Bot 接口。本插件由第三方独立开发，与 Orca 或腾讯无隶属关系。
 
 「主聊天」沿用所选 Bot 的桌面对话。「独立会话」单独保存对话记录，切回后可继续之前的对话。
 
