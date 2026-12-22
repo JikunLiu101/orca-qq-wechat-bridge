@@ -1,3 +1,5 @@
+import { rememberAnswer } from '../channels/qq/threads.ts'
+import type { QQReference } from './persistence.ts'
 import { permitsQQJob } from '../channels/qq/access.ts'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod, lstat, unlink } from 'node:fs/promises'
@@ -250,12 +252,12 @@ export class Outbox {
   private store: StateStore
   private channel: Channel
   private countParts: (job: Job) => number
-  private sendPart: (job: Job, signal: AbortSignal) => Promise<void>
+  private sendPart: (job: Job, signal: AbortSignal) => Promise<void | QQReference>
   private changed: (status?: 'sent' | 'failed' | 'uncertain') => void
   private directory: string
 
   constructor(store: StateStore, channel: Channel,
-    countParts: (job: Job) => number, sendPart: (job: Job, signal: AbortSignal) => Promise<void>,
+    countParts: (job: Job) => number, sendPart: (job: Job, signal: AbortSignal) => Promise<void | QQReference>,
     changed: (status?: 'sent' | 'failed' | 'uncertain') => void, directory = outboundDirectory()) {
     this.store = store
     this.channel = channel
@@ -333,14 +335,17 @@ export class Outbox {
           state[this.channel].outbox[0].phase = 'sending'
         })
         if (signal.aborted) return
+        let sent: QQReference | void = undefined
         try {
-          await this.sendPart(job, signal)
+          sent = await this.sendPart(job, signal)
         } catch (error) {
           if (signal.aborted) return
           receipt = error instanceof UncertainDelivery ? 'uncertain' : 'failed'
         }
         if (!receipt) await this.store.update(state => {
           const head = state[this.channel].outbox[0]
+          // Persist each confirmed QQ part and advance its cursor atomically.
+          if (this.channel === 'qq' && sent) rememberAnswer(state.qq, head, sent)
           head.next++
           head.phase = 'queued'
         })

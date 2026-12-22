@@ -1,3 +1,4 @@
+import { currentThread } from './threads.ts'
 import type { ChannelData, Inbound, Job, QQGroup, QQSettings } from '../../core/persistence.ts'
 
 export function qqSettings(data: ChannelData) {
@@ -19,6 +20,7 @@ export function qqRole(data: ChannelData, event: Pick<Inbound, 'peer' | 'group'>
 }
 
 export function permitsQQJob(data: ChannelData, job: Job) {
+  if (job.thread && (!job.group || !currentThread(groupFor(data, job.group), job.thread))) return false
   if (job.proactive) return !job.group && job.peer === data.peer && data.outboundAllowed
   return job.author
     ? job.peer === (job.group ?? job.author) && Boolean(qqRole(data, { group: job.group, peer: job.author }))

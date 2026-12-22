@@ -1,27 +1,31 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { Channel, ChatMode } from '../protocol.ts'
+import type { Channel, ChatMode, GroupMode } from '../protocol.ts'
 
 export const QUEUE_LIMIT = 64
 import { onWindows, windowsPrivate, protectWindowsStateFile, assertWindowsPipeState } from './platform.ts'
 export { dataDirectory, socketPath } from './platform.ts'
 
 export type Media = { kind: string; url: string; key?: string; name?: string }
-export type Inbound = { id: string; peer: string; text: string; media: Media[]; at: number; context?: string; group?: string; mentioned?: boolean; wireId?: string }
+export type QQReference = { index?: string; messageId?: string }
+export type QQThread = { mode: GroupMode; bot: string; root: string }
+export type QQLink = QQReference & { thread: QQThread; author: string }
+export type Inbound = { id: string; peer: string; text: string; media: Media[]; at: number; context?: string; group?: string; mentioned?: boolean; reference?: QQReference; wireId?: string }
 export type AgentOperation = {
   id: string; sessionId: string; prompt: string; mediaDir?: string; requestId?: string; chatId?: string
 }
-export type InboxItem = { event: Inbound; bot: string; chatMode?: ChatMode; chatId?: string; operation?: AgentOperation }
+export type InboxItem = { event: Inbound; bot: string; chatMode?: ChatMode; chatId?: string; thread?: QQThread; operation?: AgentOperation }
 export type Job = {
   id: string; peer: string; text: string; files: string[]; next: number; phase: 'queued' | 'sending'; replyId?: string
+  thread?: QQThread
   proactive?: boolean
   group?: string
   author?: string
 }
 export type Reply = { id: string; at: number; seq: number; peer?: string; group?: string; wireId?: string }
 export type GroupEntry = { id: string; peer: string; at: number; text: string; media: string[] }
-export type QQGroup = { bot: string; enabled: boolean; owner: string; members: Record<string, string>; history: GroupEntry[] }
+export type QQGroup = { mode?: GroupMode; links?: QQLink[]; bot: string; enabled: boolean; owner: string; members: Record<string, string>; history: GroupEntry[] }
 export type QQSettings = {
   groupsEnabled: boolean
   groups: Record<string, QQGroup>

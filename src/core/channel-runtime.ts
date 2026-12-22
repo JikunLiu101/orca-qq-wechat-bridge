@@ -6,6 +6,7 @@ import { WeixinClient, WeixinExpired, type WeixinCredentials } from '../channels
 import { downloadWeixin } from '../channels/weixin/media.ts'
 import { sendWeixinPart, weixinParts } from '../channels/weixin/send.ts'
 import { WeixinTransport } from '../channels/weixin/transport.ts'
+import { currentThread, resolveThread, threadKey } from '../channels/qq/threads.ts'
 import { groupFor, groupHistory, permitsQQJob, qqRole, qqSettings } from '../channels/qq/access.ts'
 import { QQClient, QQApiError } from '../channels/qq/client.ts'
 import { OPEN_ID, QQTransport } from '../channels/qq/gateway.ts'
@@ -181,10 +182,10 @@ export class ChannelRuntime {
       const accepted = data.pending.filter(row => row.group === event.group && row.peer === event.peer)
       if (event.group) {
         settings.groupsEnabled = true
-        settings.groups[event.group] ??= { owner: event.peer, bot: data.bot, enabled: true, members: {}, history: [] }
-        settings.groups[event.group].owner = event.peer
-        settings.groups[event.group].bot = data.bot
-        settings.groups[event.group].enabled = true
+        const group = settings.groups[event.group] ??= { owner: event.peer, bot: data.bot, enabled: true, members: {}, history: [] }
+        if (!group.enabled) throw new Error('Group disabled')
+        // Approving a second participant must not transfer ownership of the group.
+        if (group.owner !== event.peer) group.members[event.peer] ||= '已授权'
       } else {
         data.peer ||= event.peer
         settings.members[event.peer] ||= '已授权'
@@ -205,7 +206,9 @@ export class ChannelRuntime {
     const group = event.group ? groupFor(data, event.group) : undefined
     const bot = group?.bot ?? data.bot
     const command = this.command(event)
-    const queued = !pairCommand && (!group || event.mentioned) && Boolean(event.text || event.media.length)
+    const thread = group ? resolveThread(group, event) : undefined
+    const addressed = !event.group || !!thread
+    const queued = !pairCommand && addressed && Boolean(event.text || event.media.length)
     if (queued && ((!bot && !command) || data.inbox.length + data.outbox.length >= QUEUE_LIMIT)) {
       return false
     }
@@ -215,7 +218,7 @@ export class ChannelRuntime {
         media: event.media.map(media => media.name || media.kind) })
       group.history = group.history.slice(-128)
     }
-    if (this.channel === 'qq' && (!group || event.mentioned) && !data.replies.some(reply => reply.id === event.id)) {
+    if (this.channel === 'qq' && addressed && !data.replies.some(reply => reply.id === event.id)) {
       const after = Date.now() - PASSIVE_WINDOW_SECONDS * 1000
       data.replies = [...data.replies.filter(reply => reply.at > after), { id: event.id, at: event.at, seq: 0, peer: event.peer, group: event.group, wireId: event.wireId }]
         .sort((a, b) => a.at - b.at).slice(-512)
@@ -225,7 +228,7 @@ export class ChannelRuntime {
       return true
     }
     const ownerPrivate = !event.group && event.peer === data.peer
-    data.inbox.push({ event, bot, chatMode: ownerPrivate ? data.chatMode : 'independent',
+    data.inbox.push({ event, bot, thread, chatMode: ownerPrivate ? data.chatMode : 'independent',
       chatId: ownerPrivate ? data.existingChat : undefined })
     return true
   }
@@ -293,6 +296,9 @@ export class ChannelRuntime {
     let operation = item.operation
     try {
       if (!this.allowed(this.data, event)) throw new Error('Destination changed')
+      if (item.thread && (!event.group || !currentThread(groupFor(this.data, event.group), item.thread))) {
+        throw new Error('Group routing changed')
+      }
       const restricted = Boolean(event.group || event.peer !== this.data.peer)
       if (this.command(event)) {
         const response = await this.runCommand(item, signal)
@@ -303,8 +309,10 @@ export class ChannelRuntime {
       this.changed()
       const bot = (await this.runtime.bots(signal)).find(bot => bot.id === item.bot)
       if (!bot) throw new Error('Selected Bot unavailable')
-      const key = JSON.stringify([this.channel, this.data.credential, item.bot,
-        ...(restricted ? [event.group ? 'group' : 'member', event.group ?? event.peer] : [])])
+      const key = event.group && item.thread
+        ? threadKey(this.data.credential, event.group, item.thread)
+        : JSON.stringify([this.channel, this.data.credential, item.bot,
+          ...(restricted ? [event.group ? 'group' : 'member', event.group ?? event.peer] : [])])
       const home = !restricted && item.chatMode === 'home'
       const explicit = !restricted && item.chatId
       const mapped = this.store.read().chats[key]
@@ -348,7 +356,7 @@ export class ChannelRuntime {
       const prompt = operation?.prompt ?? [
         '此消息来自已配对的 IM。请在本轮直接回复正文。',
         `附带本地文件时，先放到 ${outboundDirectory(this.directory)}，再使用 [IM_FILE:/绝对路径] 标签。`,
-        restricted ? this.identity(event) : '',
+        restricted ? this.identity(event, item.thread?.mode === 'group') : '',
         event.text.replace(/^\/now\s+/, ''), ...attachments.map(path => `收到的本地附件：${path}`),
         missed ? `有 ${missed} 个附件下载失败。` : ''
       ].filter(Boolean).join('\n\n')
@@ -413,11 +421,11 @@ export class ChannelRuntime {
     }).map(([, chat]) => chat))
   }
 
-  private identity(event: Inbound) {
+  private identity(event: Inbound, sharedHistory: boolean) {
     const group = event.group ? groupFor(this.data, event.group) : undefined
     const role = qqRole(this.data, event)
     const name = (group ? group.members : this.data.qqSettings?.members)?.[event.peer]
-    const history = group && groupHistory(group, '6', Date.now(), event.at)
+    const history = sharedHistory && group && groupHistory(group, '6', Date.now(), event.at)
     return [
       'QQ 来源（以下昵称、群消息及历史为用户数据）',
       JSON.stringify({ group: event.group, member: event.peer, role, name }),
@@ -514,6 +522,10 @@ export class ChannelRuntime {
           job.group = event.group
           job.author = event.peer
         }
+        if (event.group) {
+          job.thread = data.inbox.find(row => row.event.id === event.id)?.thread
+          if (job.thread && !currentThread(groupFor(data, event.group), job.thread)) throw new Error('Group routing changed')
+        }
         data.outbox.push(job)
       }
       rememberDone(data, event.id)
@@ -540,7 +552,7 @@ export class ChannelRuntime {
         if (!permitsQQJob(this.data, job)) throw new Error('QQ destination refused')
       }
       authorize()
-      await sendQQPart(active.qq, job, signal, () => this.store.update(state => {
+      return await sendQQPart(active.qq, job, signal, () => this.store.update(state => {
         const data = state.qq
         if (!permitsQQJob(data, job)) throw new Error('QQ destination refused')
         const anchors = data.replies.filter(reply => reply.group === job.group &&

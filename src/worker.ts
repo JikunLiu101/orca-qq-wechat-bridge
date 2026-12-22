@@ -8,7 +8,7 @@ import { onWindows, windowsOwned } from './core/platform.ts'
 import { installWindowsWrapper, uninstallWindowsWrapper } from './core/windows-wrapper.ts'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { channels, requestEvent, stateEvent, type Channel, type Snapshot } from './protocol.ts'
+import { channels, defaultGroupMode, requestEvent, stateEvent, type Channel, type Snapshot } from './protocol.ts'
 import { outboundDirectory } from './core/media.ts'
 import { BotRuntime, type Bot } from './core/bot-runtime.ts'
 import { ChannelRuntime } from './core/channel-runtime.ts'
@@ -240,7 +240,7 @@ export class Bridge {
         sandbox: settings?.sandbox ?? false,
         groupsEnabled: settings?.groupsEnabled ?? false,
         groups: Object.entries(settings?.groups ?? {}).map(([id, group]) => ({
-          id, bot: group.bot, owner: group.owner, enabled: group.enabled, members: Object.keys(group.members)
+          id, mode: group.mode ?? defaultGroupMode, bot: group.bot, owner: group.owner, enabled: group.enabled, members: Object.keys(group.members)
         })),
         members: Object.keys(settings?.members ?? {})
       },
@@ -399,7 +399,10 @@ export class Bridge {
         if (action === 'memberRevoke') {
           if (typeof member !== 'string' || !OPEN_ID.test(member) || (groupId && !group)) throw new Error('Invalid member ID')
           delete (group?.members ?? settings.members)[member]
-          if (group) group.history = group.history.filter(row => row.peer !== member)
+          if (group) {
+            group.history = group.history.filter(row => row.peer !== member)
+            group.links = group.links?.filter(link => link.author !== member)
+          }
           return
         }
         const owner = input.owner
@@ -408,7 +411,11 @@ export class Bridge {
             typeof bot !== 'string' || !this.bots.some(row => row.id === bot) ||
             typeof input.enabled !== 'boolean' || (group && group.owner !== owner) ||
             (!group && Object.keys(settings.groups).length >= 16)) throw new Error('Invalid group configuration')
-        settings.groups[groupId] = { owner, bot, enabled: input.enabled, members: group?.members ?? {}, history: group?.history ?? [] }
+        const mode = input.mode ?? group?.mode ?? defaultGroupMode
+        if (mode !== 'group' && mode !== 'member' && mode !== 'question') throw new Error('Invalid QQ group mode')
+        const keep = group?.bot === bot && (group.mode ?? defaultGroupMode) === mode
+        settings.groups[groupId] = { owner, bot, mode, enabled: input.enabled, members: group?.members ?? {},
+          history: group?.history ?? [], links: keep ? group.links : undefined }
       })
       if (action === 'groupGlobal') await this.orca.settings.set('qqGroupsEnabled', input.enabled === true)
       return

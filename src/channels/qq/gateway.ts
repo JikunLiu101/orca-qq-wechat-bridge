@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Inbound, Media } from '../../core/persistence.ts'
+import { incomingReference } from './threads.ts'
 import { QQClient } from './client.ts'
 
 const FATAL_CLOSE = new Set([4001, 4002, 4010, 4011, 4012, 4013, 4014, 4914, 4915])
@@ -41,7 +42,7 @@ export function parseQQEvent(packet: any): Inbound | undefined {
   }
   return {
     id: inGroup ? JSON.stringify([group, data.id]) : data.id, peer, text,
-    ...(inGroup && { group, mentioned, wireId: data.id }),
+    ...(inGroup && { group, mentioned, wireId: data.id, reference: incomingReference(data) }),
     media, at: Number.isFinite(timestamp) ? Math.min(now, timestamp) : now
   }
 }

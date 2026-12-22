@@ -338,12 +338,20 @@
         <div id="qq-pending-list" class="fields"></div>
       </div>
       <details id="qq-access" hidden>
-        <summary>QQ群与成员授权</summary>
+        <summary>QQ 群会话与成员授权</summary>
         <div class="fields">
           <label class="field">已配置群<select id="qq-group-list"></select></label>
           <label class="field">群 openid<input id="qq-group-id" maxlength="128" autocomplete="off"></label>
           <label class="field">群 owner 的 member_openid<input id="qq-group-owner" maxlength="128" autocomplete="off"></label>
           <label class="field">群 Bot<select id="qq-group-bot"></select></label>
+          <label class="field">群会话模式
+            <select id="qq-group-mode">
+              <option value="question">按问题（默认）</option>
+              <option value="member">按成员</option>
+              <option value="group">按群</option>
+            </select>
+          </label>
+          <p class="status" id="qq-mode-help"></p>
           <label class="check"><input type="checkbox" id="qq-group-enabled"> 启用此群</label>
           <button id="qq-group-save">保存群设置</button>
           <label class="field">已授权私聊成员<select id="qq-dm-members"></select></label>
@@ -376,7 +384,7 @@
   <template id="channel-controls">
     <div class="routing">
       <label class="field">连接到 Bot<select data-bot></select></label>
-      <label class="field">会话模式
+      <label class="field"><span data-mode-label>会话模式</span>
         <select data-chat-mode>
           <option value="independent">独立会话</option>
           <option value="home">主聊天</option>

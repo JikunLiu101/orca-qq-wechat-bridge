@@ -1,5 +1,5 @@
 import type {} from 'orca/frame'
-import { channels, requestEvent, stateEvent, type Channel, type Snapshot } from './protocol.ts'
+import { channels, defaultGroupMode, requestEvent, stateEvent, type Channel, type Snapshot } from './protocol.ts'
 
 type Result = { ok: true; snapshot: Snapshot } | { ok: false; error: string }
 
@@ -34,6 +34,12 @@ const groupId = input('#qq-group-id')
 const groupOwner = input('#qq-group-owner')
 const groupBot = get<HTMLSelectElement>('#qq-group-bot')
 const groupEnabled = input('#qq-group-enabled')
+const groupMode = get<HTMLSelectElement>('#qq-group-mode')
+const modeHelp: Record<string, string> = {
+  question: '每次单独 @ 开一个新问题。已授权成员直接回复机器人的回答，就能继续该问题，无需 @。',
+  member: '每位已授权成员各用一个会话。可直接回复机器人给自己的回答。',
+  group: '全群已授权成员共用一个会话。直接回复机器人的回答也会继续这个会话。'
+}
 const dmMembers = get<HTMLSelectElement>('#qq-dm-members')
 const groupMembers = get<HTMLSelectElement>('#qq-group-members')
 const qrImage = get<HTMLImageElement>('#qr')
@@ -135,6 +141,7 @@ function channelControls(channel: Channel) {
   let botOptions: Snapshot['botOptions'] = []
 
   if (channel === 'qq') {
+    get('[data-mode-label]', section).textContent = '私聊会话模式'
     actions.prepend(button('#qq-generate'), button('#qq-cancel'))
   } else {
     actions.prepend(button('#generate'), button('#cancel-qr'))
@@ -336,12 +343,18 @@ function renderQQAccess(state: Snapshot) {
   const qq = state.channels.qq
   get('#qq-access').hidden = !qq.paired || !settings
   if (!settings) return
-  options(groupList, '新群', settings.groups.map(group => ({ value: group.id, label: group.id })))
+  options(groupList, '新群', settings.groups.map(group => ({
+    value: group.id,
+    label: (group.enabled ? '已启用' : '已停用') + ' · ' +
+      (group.mode === 'group' ? '按群' : group.mode === 'member' ? '按成员' : '按问题') + ' · ' + group.id
+  })))
   options(groupBot, '选择本机 Bot', state.botOptions)
   const editing = settings.groups.find(group => group.id === groupList.value)
   options(dmMembers, '选择成员', settings.members.map(member => ({ value: member, label: member })))
   options(groupMembers, '选择成员', (editing?.members ?? []).map(member => ({ value: member, label: member })))
-  groupList.disabled = groupBot.disabled = groupEnabled.disabled = busy
+  groupList.disabled = groupBot.disabled = groupMode.disabled = groupEnabled.disabled = busy
+  get('#qq-mode-help').textContent = modeHelp[groupMode.value] +
+    (editing && editing.mode !== groupMode.value ? ' 保存后，旧模式的引用将失效。' : '')
   groupId.disabled = groupOwner.disabled = busy || Boolean(editing)
   button('#qq-group-save').disabled = busy || !groupId.value || !groupOwner.value || !groupBot.value
   button('#qq-dm-revoke').disabled = busy || !dmMembers.value
@@ -353,14 +366,15 @@ groupList.onchange = () => {
   groupId.value = group?.id ?? ''
   groupOwner.value = group?.owner ?? ''
   groupBot.value = group?.bot ?? ''
+  groupMode.value = group?.mode ?? defaultGroupMode
   groupEnabled.checked = group?.enabled ?? false
   render()
 }
-groupId.oninput = groupOwner.oninput = groupBot.onchange = dmMembers.onchange = groupMembers.onchange = render
+groupMode.onchange = groupId.oninput = groupOwner.oninput = groupBot.onchange = dmMembers.onchange = groupMembers.onchange = render
 button('#qq-group-save').onclick = async () => {
   const editing = groupId.value.trim()
   await action('groupSave', 'qq', {
-    group: editing, owner: groupOwner.value.trim(), bot: groupBot.value, enabled: groupEnabled.checked
+    group: editing, owner: groupOwner.value.trim(), bot: groupBot.value, mode: groupMode.value, enabled: groupEnabled.checked
   })
   if (snapshot?.qqOptions?.groups.some(group => group.id === editing)) {
     groupList.value = editing

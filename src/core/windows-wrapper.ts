@@ -5,7 +5,8 @@ import { dataDirectory, privateDirectory } from './persistence.ts'
 
 const entry = '@echo off\r\nrem Managed by Orca QQ WeChat Bridge\r\nnode "%~dp0src\\cli.ts" %*\r\n'
 const sources = ['scripts/windows-pipe-acl.ps1', 'src/cli.ts', 'src/core/outbound-rpc.ts', 'src/core/persistence.ts',
-  'src/core/platform.ts', 'src/core/media.ts', 'src/channels/qq/policy.ts', 'src/channels/qq/access.ts', 'vendor/proper-lockfile.mjs',
+  'src/core/platform.ts', 'src/core/media.ts', 'src/channels/qq/policy.ts', 'src/channels/qq/access.ts',
+  'src/channels/qq/threads.ts', 'src/protocol.ts', 'vendor/proper-lockfile.mjs',
   'vendor/licenses/graceful-fs-BlueOak-1.0.0.txt', 'vendor/licenses/proper-lockfile-MIT.txt',
   'vendor/licenses/retry-MIT.txt', 'vendor/licenses/signal-exit-ISC.txt', 'THIRD-PARTY-NOTICES']
 

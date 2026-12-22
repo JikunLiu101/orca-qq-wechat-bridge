@@ -85,7 +85,7 @@ for path in THIRD-PARTY-NOTICES vendor/proper-lockfile.mjs \
     vendor/licenses/graceful-fs-BlueOak-1.0.0.txt vendor/licenses/proper-lockfile-MIT.txt \
     vendor/licenses/retry-MIT.txt vendor/licenses/signal-exit-ISC.txt \
     src/core/outbound-rpc.ts src/core/persistence.ts src/core/platform.ts src/core/media.ts \
-    src/channels/qq/policy.ts src/channels/qq/access.ts src/cli.ts; do
+    src/channels/qq/policy.ts src/channels/qq/access.ts src/channels/qq/threads.ts src/protocol.ts src/cli.ts; do
   manage_file "$repo/$path" "$data/$path"
 done
 if [ "$operation" = --uninstall ]; then

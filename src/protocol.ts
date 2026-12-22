@@ -1,5 +1,7 @@
 export const channels = ['weixin', 'qq'] as const
 export type Channel = typeof channels[number]
+export type GroupMode = 'group' | 'member' | 'question'
+export const defaultGroupMode: GroupMode = 'question'
 export type ChatMode = 'independent' | 'home'
 export type TurnState = 'pending' | 'streaming' | 'final' | 'failed'
 
@@ -27,7 +29,7 @@ export type Snapshot = {
   qqOptions?: {
     sandbox: boolean
     groupsEnabled: boolean
-    groups: { id: string; bot: string; owner: string; enabled: boolean; members: string[] }[]
+    groups: { id: string; mode: GroupMode; bot: string; owner: string; enabled: boolean; members: string[] }[]
     members: string[]
   }
   fallbackSaved?: boolean

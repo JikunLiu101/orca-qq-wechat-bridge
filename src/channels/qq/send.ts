@@ -1,3 +1,4 @@
+import { outgoingReference } from './threads.ts'
 import { chunks } from '../../core/media.ts'
 import type { Job, Reply } from '../../core/persistence.ts'
 import { OPEN_ID } from './gateway.ts'
@@ -46,4 +47,5 @@ export async function sendQQPart(client: QQClient, job: Job, signal: AbortSignal
     response = await send(part)
   }
   if (typeof response.id !== 'string' || !response.id) throw new QQMessageUncertain('QQ message receipt unavailable')
+  if (job.group) return outgoingReference(response)
 }
