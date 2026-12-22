@@ -6,9 +6,13 @@ const FATAL_CLOSE = new Set([4001, 4002, 4010, 4011, 4012, 4013, 4014, 4914, 491
 export const OPEN_ID = /^[A-Za-z0-9_-]{16,128}$/
 export const C2C_INTENT = 1 << 25
 
+function stripSelf(text: string, id: string) {
+  return text.replaceAll('<@' + id + '>', '').replaceAll('<@!' + id + '>', '')
+}
+
 export function parseQQEvent(packet: any): Inbound | undefined {
-  const mentioned = packet?.t === 'GROUP_AT_MESSAGE_CREATE'
-  const inGroup = mentioned || packet?.t === 'GROUP_MESSAGE_CREATE'
+  const direct = packet?.t === 'GROUP_AT_MESSAGE_CREATE'
+  const inGroup = direct || packet?.t === 'GROUP_MESSAGE_CREATE'
   if (!inGroup && packet?.t !== 'C2C_MESSAGE_CREATE') return undefined
   const data = packet.d
   const peer = inGroup ? data?.author?.member_openid : data?.author?.user_openid
@@ -16,6 +20,7 @@ export function parseQQEvent(packet: any): Inbound | undefined {
   if (inGroup && (typeof group !== 'string' || !OPEN_ID.test(group))) return undefined
   if (typeof peer !== 'string' || !OPEN_ID.test(peer) || typeof data.id !== 'string' ||
       !data.id || data.id.length > 256) return undefined
+  if (inGroup && data.author.bot === true) return undefined
   const timestamp = Date.parse(data.timestamp)
   const now = Date.now()
   const media: Media[] = Array.isArray(data.attachments) ? data.attachments.slice(0, 4).flatMap((file: any) =>
@@ -24,7 +29,16 @@ export function parseQQEvent(packet: any): Inbound | undefined {
       kind: 'file', name: typeof file.filename === 'string' ? file.filename.slice(0, 160) : undefined
     }] : []) : []
   const content = typeof data.content === 'string' ? data.content : ''
-  const text = (mentioned ? content.replace(/^\s*<@!?\d+>\s*/, '') : content).trim().slice(0, 32_000)
+  const self = inGroup && Array.isArray(data.mentions)
+    ? data.mentions.find((item: any) => item?.is_you === true && item.scope !== 'all' && item.member_openid !== 'all')
+    : undefined
+  const mentioned = direct || Boolean(self)
+  let text = content.trim().slice(0, 32_000)
+  if (self && typeof self.member_openid === 'string' && OPEN_ID.test(self.member_openid)) {
+    text = stripSelf(text, self.member_openid).trim()
+  } else if (direct) {
+    text = text.replace(/^<@!?\d+>\s*/, '')
+  }
   return {
     id: inGroup ? JSON.stringify([group, data.id]) : data.id, peer, text,
     ...(inGroup && { group, mentioned, wireId: data.id }),
@@ -33,6 +47,7 @@ export function parseQQEvent(packet: any): Inbound | undefined {
 }
 
 export class QQTransport {
+  private identities = new Map<string, { id: string; until: number }>()
   private session = ''
   private seq: number | null = null
   private retryResume = false
@@ -41,6 +56,32 @@ export class QQTransport {
     private status: (state: 'connected' | 'retrying' | 'expired') => void,
     private socket: (url: URL) => WebSocket = url => new WebSocket(url),
     private wait = delay) {}
+
+  // Full-scope dispatches can omit mentions. OpenIDs are scoped to a group,
+  // so a tag alone (or a different group's ID) must never wake the bot.
+  private async resolveMention(event: Inbound, signal: AbortSignal) {
+    const group = event.group
+    if (!group || event.mentioned || !/<@!?[A-Za-z0-9_-]{16,128}>/.test(event.text)) return
+    let cached = this.identities.get(group)
+    if (!cached || cached.until <= Date.now()) {
+      let id = ''
+      try {
+        const state = await this.client.api('/v2/groups/' + group + '/bot_state', signal)
+        if (typeof state.member_openid === 'string' && OPEN_ID.test(state.member_openid)) id = state.member_openid
+      } catch {
+        signal.throwIfAborted()
+      }
+      cached = { id, until: Date.now() + (id ? 600_000 : 15_000) }
+      if (this.identities.size >= 128) this.identities.delete(this.identities.keys().next().value!)
+      this.identities.set(group, cached)
+    }
+    if (!cached.id) return
+    const text = stripSelf(event.text, cached.id)
+    if (text !== event.text) {
+      event.mentioned = true
+      event.text = text.trim()
+    }
+  }
 
   private reset() {
     this.session = ''
@@ -158,7 +199,11 @@ export class QQTransport {
           backlog++
           pending = pending.then(async () => {
             if (done) return
-            if (message) await this.admit(message)
+            if (message) {
+              await this.resolveMention(message, signal)
+              if (done) return
+              await this.admit(message)
+            }
             if (Number.isSafeInteger(packet.s) && packet.s >= 0 && (this.seq === null || packet.s > this.seq)) {
               this.seq = packet.s
             }

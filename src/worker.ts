@@ -442,6 +442,8 @@ export class Bridge {
     if (channel === 'qq' && action === 'authorize') {
       if (input.confirm !== true || typeof input.key !== 'string') throw new Error('Explicit QQ authorization required')
       await route.authorizeQQ(input.key)
+      // Keep the group switch in sync across worker restarts.
+      if (qqSettings(route.data).groupsEnabled) await this.orca.settings.set('qqGroupsEnabled', true)
       return
     }
     throw new Error('Unknown action')

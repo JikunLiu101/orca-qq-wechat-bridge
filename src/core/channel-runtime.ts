@@ -191,12 +191,43 @@ export class ChannelRuntime {
       }
       data.pending = data.pending.filter(row => !accepted.includes(row))
       for (const row of accepted) {
-        const group = row.group ? groupFor(data, row.group) : undefined
-        data.inbox.push({ event: row, bot: group?.bot ?? data.bot, chatMode: row.group ? 'independent' : data.chatMode })
+        // Earlier versions also kept ordinary group traffic in pending.
+        if (row.group && (!row.mentioned || Date.now() - row.at >= PASSIVE_WINDOW_SECONDS * 1000)) continue
+        if (data.seen.includes(row.id) || data.inbox.some(item => item.event.id === row.id)) continue
+        if (!this.enqueue(data, row, false)) throw new Error('Inbound queue is full')
       }
     })
     this.schedule()
     this.changed()
+  }
+
+  private enqueue(data: State[Channel], event: Inbound, pairCommand: boolean) {
+    const group = event.group ? groupFor(data, event.group) : undefined
+    const bot = group?.bot ?? data.bot
+    const command = this.command(event)
+    const queued = !pairCommand && (!group || event.mentioned) && Boolean(event.text || event.media.length)
+    if (queued && ((!bot && !command) || data.inbox.length + data.outbox.length >= QUEUE_LIMIT)) {
+      return false
+    }
+    if (this.channel === 'weixin' && event.context) data.context = event.context
+    if (group && !command && !group.history.some(row => row.id === event.id)) {
+      group.history.push({ id: event.id, peer: event.peer, at: event.at, text: event.text.slice(0, 1024),
+        media: event.media.map(media => media.name || media.kind) })
+      group.history = group.history.slice(-128)
+    }
+    if (this.channel === 'qq' && (!group || event.mentioned) && !data.replies.some(reply => reply.id === event.id)) {
+      const after = Date.now() - PASSIVE_WINDOW_SECONDS * 1000
+      data.replies = [...data.replies.filter(reply => reply.at > after), { id: event.id, at: event.at, seq: 0, peer: event.peer, group: event.group, wireId: event.wireId }]
+        .sort((a, b) => a.at - b.at).slice(-512)
+    }
+    if (!queued) {
+      rememberDone(data, event.id)
+      return true
+    }
+    const ownerPrivate = !event.group && event.peer === data.peer
+    data.inbox.push({ event, bot, chatMode: ownerPrivate ? data.chatMode : 'independent',
+      chatId: ownerPrivate ? data.existingChat : undefined })
+    return true
   }
 
   /** A cursor/sequence may advance only after this transaction commits. */
@@ -216,39 +247,18 @@ export class ChannelRuntime {
           data.peer = event.peer
           paired = true
         } else if (!this.allowed(data, event)) {
+          if (event.group && (!event.mentioned || data.qqSettings?.groups[event.group]?.enabled === false)) continue
           if (this.channel === 'qq' && !data.pending.some(row => row.id === event.id)) {
             data.pending = [...data.pending, event].slice(-256)
           }
           continue
         }
         if (data.seen.includes(event.id) || data.inbox.some(item => item.event.id === event.id)) continue
-        const group = event.group ? groupFor(data, event.group) : undefined
-        const bot = group?.bot ?? data.bot
-        const command = this.command(event)
-        const queued = !pairCommand && (!group || event.mentioned) && Boolean(event.text || event.media.length)
-        if (queued && ((!bot && !command) || data.inbox.length + data.outbox.length >= QUEUE_LIMIT)) {
+        if (!this.enqueue(data, event, pairCommand)) {
           backpressure = true
           break
         }
-        if (this.channel === 'weixin' && event.context) data.context = event.context
-        if (group && !command && !group.history.some(row => row.id === event.id)) {
-          group.history.push({ id: event.id, peer: event.peer, at: event.at, text: event.text.slice(0, 1024),
-            media: event.media.map(media => media.name || media.kind) })
-          group.history = group.history.slice(-128)
-        }
-        if (this.channel === 'qq' && (!group || event.mentioned) && !data.replies.some(reply => reply.id === event.id)) {
-          const after = Date.now() - PASSIVE_WINDOW_SECONDS * 1000
-          data.replies = [...data.replies.filter(reply => reply.at > after), { id: event.id, at: event.at, seq: 0, peer: event.peer, group: event.group, wireId: event.wireId }]
-            .sort((a, b) => a.at - b.at).slice(-512)
-        }
         received = true
-        if (!queued) {
-          rememberDone(data, event.id)
-          continue
-        }
-        const ownerPrivate = !event.group && event.peer === data.peer
-        data.inbox.push({ event, bot, chatMode: ownerPrivate ? data.chatMode : 'independent',
-          chatId: ownerPrivate ? data.existingChat : undefined })
       }
       if (cursor !== undefined && !backpressure) data.cursor = cursor
       return { paired, received, backpressure }
