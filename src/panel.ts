@@ -34,11 +34,12 @@ const groupId = input('#qq-group-id')
 const groupOwner = input('#qq-group-owner')
 const groupBot = get<HTMLSelectElement>('#qq-group-bot')
 const groupEnabled = input('#qq-group-enabled')
+const everyone = input('#qq-support-everyone')
 const groupMode = get<HTMLSelectElement>('#qq-group-mode')
 const modeHelp: Record<string, string> = {
-  question: '每次单独 @ 开一个新问题。已授权成员直接回复机器人的回答，就能继续该问题，无需 @。',
-  member: '每位已授权成员各用一个会话。可直接回复机器人给自己的回答。',
-  group: '全群已授权成员共用一个会话。直接回复机器人的回答也会继续这个会话。'
+  question: '每次单独 @ 开一个新问题。成员直接回复机器人的回答，就能继续该问题，无需 @。',
+  member: '每位成员各用一个会话。可直接回复机器人给自己的回答。',
+  group: '全群成员共用一个会话。直接回复机器人的回答也会继续这个会话。'
 }
 const dmMembers = get<HTMLSelectElement>('#qq-dm-members')
 const groupMembers = get<HTMLSelectElement>('#qq-group-members')
@@ -346,6 +347,7 @@ function renderQQAccess(state: Snapshot) {
   options(groupList, '新群', settings.groups.map(group => ({
     value: group.id,
     label: (group.enabled ? '已启用' : '已停用') + ' · ' +
+      (group.allMemberSupport && !group.membersOnly ? '全员问答' : '逐人授权') + ' · ' +
       (group.mode === 'group' ? '按群' : group.mode === 'member' ? '按成员' : '按问题') + ' · ' + group.id
   })))
   options(groupBot, '选择本机 Bot', state.botOptions)
@@ -355,6 +357,12 @@ function renderQQAccess(state: Snapshot) {
   groupList.disabled = groupBot.disabled = groupMode.disabled = groupEnabled.disabled = busy
   get('#qq-mode-help').textContent = modeHelp[groupMode.value] +
     (editing && editing.mode !== groupMode.value ? ' 保存后，旧模式的引用将失效。' : '')
+  const scoped = editing?.allMemberSupport && editing.bot === groupBot.value
+  get('#qq-support-access').hidden = !scoped
+  everyone.disabled = busy || !scoped
+  get('#qq-access-help').textContent = scoped && everyone.checked
+    ? '启用此群后，任何成员都可 @ 或引用机器人提问。撤销单独授权不会阻止群内提问。私聊权限不变。'
+    : '仅群 owner 和已授权群成员可用。'
   groupId.disabled = groupOwner.disabled = busy || Boolean(editing)
   button('#qq-group-save').disabled = busy || !groupId.value || !groupOwner.value || !groupBot.value
   button('#qq-dm-revoke').disabled = busy || !dmMembers.value
@@ -368,13 +376,15 @@ groupList.onchange = () => {
   groupBot.value = group?.bot ?? ''
   groupMode.value = group?.mode ?? defaultGroupMode
   groupEnabled.checked = group?.enabled ?? false
+  everyone.checked = !!group?.allMemberSupport && !group.membersOnly
   render()
 }
-groupMode.onchange = groupId.oninput = groupOwner.oninput = groupBot.onchange = dmMembers.onchange = groupMembers.onchange = render
+everyone.onchange = groupMode.onchange = groupId.oninput = groupOwner.oninput = groupBot.onchange = dmMembers.onchange = groupMembers.onchange = render
 button('#qq-group-save').onclick = async () => {
   const editing = groupId.value.trim()
   await action('groupSave', 'qq', {
-    group: editing, owner: groupOwner.value.trim(), bot: groupBot.value, mode: groupMode.value, enabled: groupEnabled.checked
+    group: editing, owner: groupOwner.value.trim(), bot: groupBot.value, mode: groupMode.value, enabled: groupEnabled.checked,
+    ...(everyone.disabled ? {} : { membersOnly: !everyone.checked })
   })
   if (snapshot?.qqOptions?.groups.some(group => group.id === editing)) {
     groupList.value = editing

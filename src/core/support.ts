@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import { loadState, type Inbound } from './persistence.ts'
 
 export type SupportProfile = {
-  group: string; bot: string; interpreter: string; digest: string
+  group: string; allMemberGroups?: string[]; bot: string; interpreter: string; digest: string
 }
 type Prepared = { prompt?: string; reply?: string; key?: string }
 
@@ -30,10 +30,21 @@ export class SupportPolicy {
     if (!profile.bot || !profile.group || !isAbsolute(profile.interpreter) || !/^[a-f0-9]{64}$/.test(profile.digest)) {
       throw new Error('Invalid support profile')
     }
+    const rooms = profile.allMemberGroups
+    if (rooms !== undefined && (!Array.isArray(rooms) || rooms.length > 16 ||
+        rooms.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(id)))) {
+      throw new Error('Invalid group support scope')
+    }
     return new SupportPolicy(directory, profile)
   }
 
-  matches(group?: string) { return group === this.profile.group }
+  coversAll(group: string, bot: string) {
+    return this.profile.bot === bot && this.profile.allMemberGroups?.includes(group) === true
+  }
+
+  matches(group?: string) {
+    return !!group && (group === this.profile.group || this.profile.allMemberGroups?.includes(group) === true)
+  }
 
   async run(event: Inbound, bot: string, signal: AbortSignal, answer?: { text: string; key: string }): Promise<Prepared> {
     if (!this.matches(event.group) || bot !== this.profile.bot || event.text === unsafe ||

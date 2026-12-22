@@ -242,7 +242,8 @@ export class Bridge {
         sandbox: settings?.sandbox ?? false,
         groupsEnabled: settings?.groupsEnabled ?? false,
         groups: Object.entries(settings?.groups ?? {}).map(([id, group]) => ({
-          id, mode: group.mode ?? defaultGroupMode, bot: group.bot, owner: group.owner, enabled: group.enabled, members: Object.keys(group.members)
+          id, allMemberSupport: this.routes.qq.support?.coversAll(id, group.bot) ?? false,
+          membersOnly: group.membersOnly === true, mode: group.mode ?? defaultGroupMode, bot: group.bot, owner: group.owner, enabled: group.enabled, members: Object.keys(group.members)
         })),
         members: Object.keys(settings?.members ?? {})
       },
@@ -415,8 +416,10 @@ export class Bridge {
             (!group && Object.keys(settings.groups).length >= 16)) throw new Error('Invalid group configuration')
         const mode = input.mode ?? group?.mode ?? defaultGroupMode
         if (mode !== 'group' && mode !== 'member' && mode !== 'question') throw new Error('Invalid QQ group mode')
+        if (input.membersOnly !== undefined && typeof input.membersOnly !== 'boolean') throw new Error('Invalid access scope')
+        const membersOnly = input.membersOnly === undefined ? group?.membersOnly : input.membersOnly === true
         const keep = group?.bot === bot && (group.mode ?? defaultGroupMode) === mode
-        settings.groups[groupId] = { owner, bot, mode, enabled: input.enabled, members: group?.members ?? {},
+        settings.groups[groupId] = { owner, bot, mode, membersOnly, enabled: input.enabled, members: group?.members ?? {},
           history: group?.history ?? [], links: keep ? group.links : undefined }
       })
       if (action === 'groupGlobal') await this.orca.settings.set('qqGroupsEnabled', input.enabled === true)

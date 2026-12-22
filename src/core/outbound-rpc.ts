@@ -1,4 +1,5 @@
 import { rememberAnswer } from '../channels/qq/threads.ts'
+import type { SupportPolicy } from './support.ts'
 import type { QQReference } from './persistence.ts'
 import { permitsQQJob } from '../channels/qq/access.ts'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -255,10 +256,13 @@ export class Outbox {
   private sendPart: (job: Job, signal: AbortSignal) => Promise<void | QQReference>
   private changed: (status?: 'sent' | 'failed' | 'uncertain') => void
   private directory: string
+  private getSupport: () => SupportPolicy | undefined
 
   constructor(store: StateStore, channel: Channel,
     countParts: (job: Job) => number, sendPart: (job: Job, signal: AbortSignal) => Promise<void | QQReference>,
-    changed: (status?: 'sent' | 'failed' | 'uncertain') => void, directory = outboundDirectory()) {
+    changed: (status?: 'sent' | 'failed' | 'uncertain') => void, directory = outboundDirectory(),
+    getSupport: () => SupportPolicy | undefined = () => undefined) {
+    this.getSupport = getSupport
     this.store = store
     this.channel = channel
     this.countParts = countParts
@@ -323,7 +327,7 @@ export class Outbox {
       if (!job) return
       let receipt: 'sent' | 'failed' | 'uncertain' | undefined
       const current = this.store.read()[this.channel]
-      if (this.channel === 'qq' ? !permitsQQJob(current, job)
+      if (this.channel === 'qq' ? !permitsQQJob(current, job, this.getSupport())
         : current.peer !== job.peer || (job.proactive && !current.outboundAllowed)) {
         receipt = 'failed'
       } else if (this.channel === 'qq' && job.phase === 'sending') {
@@ -345,7 +349,9 @@ export class Outbox {
         if (!receipt) await this.store.update(state => {
           const head = state[this.channel].outbox[0]
           // Persist each confirmed QQ part and advance its cursor atomically.
-          if (this.channel === 'qq' && sent) rememberAnswer(state.qq, head, sent)
+          if (this.channel === 'qq' && sent && permitsQQJob(state.qq, head, this.getSupport())) {
+            rememberAnswer(state.qq, head, sent)
+          }
           head.next++
           head.phase = 'queued'
         })

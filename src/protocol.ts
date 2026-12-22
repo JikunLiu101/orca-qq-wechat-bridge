@@ -29,7 +29,7 @@ export type Snapshot = {
   qqOptions?: {
     sandbox: boolean
     groupsEnabled: boolean
-    groups: { id: string; mode: GroupMode; bot: string; owner: string; enabled: boolean; members: string[] }[]
+    groups: { id: string; allMemberSupport: boolean; membersOnly: boolean; mode: GroupMode; bot: string; owner: string; enabled: boolean; members: string[] }[]
     members: string[]
   }
   fallbackSaved?: boolean

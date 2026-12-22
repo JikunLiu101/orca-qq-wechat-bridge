@@ -55,7 +55,7 @@ export function currentThread(group: QQGroup | undefined, thread: QQThread) {
 export function rememberAnswer(data: ChannelData, job: Job, ref: QQReference) {
   const group = job.group && data.qqSettings?.groups[job.group]
   if (!group || !job.thread || !job.author || !currentThread(group, job.thread)) return
-  if (job.author !== group.owner && !Object.hasOwn(group.members, job.author)) return
+  // The outbox rechecks permitsQQJob against current group access before linking.
   const links = group.links ??= []
   links.push({ ...ref, author: job.author, thread: job.thread })
   if (links.length > 512) links.splice(0, links.length - 512)

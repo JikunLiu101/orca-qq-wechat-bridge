@@ -1,3 +1,4 @@
+import type { SupportPolicy } from '../../core/support.ts'
 import { currentThread } from './threads.ts'
 import type { ChannelData, Inbound, Job, QQGroup, QQSettings } from '../../core/persistence.ts'
 
@@ -19,9 +20,17 @@ export function qqRole(data: ChannelData, event: Pick<Inbound, 'peer' | 'group'>
   return members && Object.hasOwn(members, event.peer) ? 'member' : undefined
 }
 
-export function permitsQQJob(data: ChannelData, job: Job) {
+// Being able to ask for support is not an administrative or private-chat role.
+export function openSupport(data: ChannelData, id?: string, policy?: SupportPolicy) {
+  const group = id && groupFor(data, id)
+  return !!(data.peer && id && group && !group.membersOnly && policy?.coversAll(id, group.bot))
+}
+
+export function permitsQQJob(data: ChannelData, job: Job, policy?: SupportPolicy) {
   if (job.thread && (!job.group || !currentThread(groupFor(data, job.group), job.thread))) return false
   if (job.proactive) return !job.group && job.peer === data.peer && data.outboundAllowed
+  if (job.author && job.replyId && job.thread && job.peer === job.group && !job.files.length &&
+      openSupport(data, job.group, policy)) return true
   return job.author
     ? job.peer === (job.group ?? job.author) && Boolean(qqRole(data, { group: job.group, peer: job.author }))
     : !job.group && job.peer === data.peer

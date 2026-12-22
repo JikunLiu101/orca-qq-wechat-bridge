@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { SupportPolicy } from '../src/core/support.ts'
 import type { GroupMode } from '../src/protocol.ts'
 import { emptyState, type QQGroup, type StateStore, type State } from '../src/core/persistence.ts'
 import { ChannelRuntime } from '../src/core/channel-runtime.ts'
@@ -30,7 +31,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-function harness(mode?: GroupMode) {
+function harness(mode?: GroupMode, allMemberGroups?: string[]) {
   let state = emptyState()
   Object.assign(state.qq, { bot: 'bot', peer: 'dm-owner', enabled: true, credential: 'key' })
   state.qq.qqSettings = { groupsEnabled: true, sandbox: false, members: {},
@@ -60,6 +61,12 @@ function harness(mode?: GroupMode) {
   }))
   function start() {
     const channel = new ChannelRuntime('qq', store, runtime, '.', () => {})
+    if (allMemberGroups) {
+      const support = new SupportPolicy('.', { group: room, bot: 'bot', interpreter: '', digest: '', allMemberGroups })
+      vi.spyOn(support, 'run').mockImplementation(async (event, _bot, _signal, answer) =>
+        event.text.startsWith('/') ? { reply: 'blocked' } : answer ? { reply: answer.text } : { prompt: 'reviewed:' + event.text, key: 'key' })
+      channel.support = support
+    }
     channel.start({ appId: 'fixture', secret: 'test' })
     running.add(channel)
     return channel
@@ -125,6 +132,68 @@ test('unmatched, ordinary, unauthorized, wrong-group and ambiguous replies never
   expect(h.read().qq.pending).toHaveLength(0)
   await h.send({ ...message('by-id', alice), reference: { messageId: 'answer-1' } })
   expect(h.turns.map(row => row.chat)).toEqual(['chat-1','chat-1'])
+})
+
+
+test('scoped support permits new group participants and verified replies without granting a role', async () => {
+  const h = harness(undefined, [room])
+  const visitor = 'fixture-new-member-01'
+  const other = 'fixture-new-member-02'
+  await h.send(message('ordinary', visitor), message('unknown', other, false, 'bogus'),
+    message('first', visitor, true))
+  await h.restart()
+  await h.send(message('same', visitor, false, 'ref-1=='), message('also', other, false, 'ref-1=='),
+    message('next', other, true))
+  expect(h.turns.map(t => t.chat)).toEqual(['chat-1', 'chat-1', 'chat-1', 'chat-2'])
+  expect(h.turns.every(t => t.prompt.startsWith('reviewed:'))).toBe(true)
+  const q = h.read().qq
+  expect(q.pending).toEqual([])
+  expect(q.receipts.map(r => r.result)).toEqual(Array(4).fill('sent'))
+  expect(q.qqSettings!.groups[room].history.map(row => row.text)).toEqual(['first', 'same', 'also', 'next'])
+  expect(q.qqSettings!.groups[room].members).toEqual({ [bob]: 'Bob' })
+  expect(q.qqSettings!.groups[room].owner).toBe(alice)
+  expect(q.qqSettings!.members).toEqual({})
+  expect(q.qqSettings!.groups[room].links).toHaveLength(4)
+})
+
+test('support guests cannot use private chats, other groups or commands, or bypass group switches', async () => {
+  const visitor = 'fixture-new-member-01'
+  const h = harness(undefined, [room])
+  await h.send(message('/allow another', visitor, true), message('/history', visitor, true),
+    message('unrelated', visitor, true, undefined, elsewhere),
+    { ...message('private', visitor), group: undefined })
+  expect(h.turns).toEqual([])
+  expect(h.read().qq.pending.map(x => x.text)).toEqual(['unrelated', 'private'])
+  expect(h.read().qq.qqSettings!.groups[room].members).toEqual({ [bob]: 'Bob' })
+  expect(h.api).toHaveBeenCalledTimes(2)
+  for (const call of h.api.mock.calls) expect(call[2]).toMatchObject({ content: 'blocked' })
+  h.read().qq.qqSettings!.groups[room].membersOnly = true
+  await h.send(message('restricted', visitor, true))
+  expect(h.read().qq.pending.at(-1)?.text).toBe('restricted')
+  const g = h.read().qq.qqSettings!.groups[room]
+  g.membersOnly = false
+  g.enabled = false
+  await h.send(message('disabled', visitor, true))
+  h.read().qq.qqSettings!.groups[room].enabled = true
+  h.read().qq.qqSettings!.groupsEnabled = false
+  await h.send(message('global-off', visitor, true))
+  h.read().qq.qqSettings!.groupsEnabled = true
+  h.read().qq.qqSettings!.groups[room].bot = 'different'
+  await h.send(message('wrong-bot', visitor, true))
+  expect(h.turns).toEqual([])
+  expect(h.api).toHaveBeenCalledTimes(2)
+})
+
+test('a second scoped group still needs its own enable switch and has independent threads', async () => {
+  const h = harness(undefined, [room, elsewhere])
+  const visitor = 'fixture-new-member-01'
+  h.read().qq.qqSettings!.groups[elsewhere].enabled = false
+  await h.send(message('first', visitor, true), message('disabled', visitor, true, undefined, elsewhere))
+  expect(h.turns).toHaveLength(1)
+  h.read().qq.qqSettings!.groups[elsewhere].enabled = true
+  await h.send(message('foreign', visitor, false, 'ref-1==', elsewhere),
+    message('second', visitor, true, undefined, elsewhere))
+  expect(h.turns.map(t => t.chat)).toEqual(['chat-1', 'chat-2'])
 })
 
 test('only a unique envelope reference can select a thread', () => {

@@ -1,8 +1,35 @@
+import { openSupport, permitsQQJob, qqRole } from '../src/channels/qq/access.ts'
+import { emptyChannel, type Job } from '../src/core/persistence.ts'
 import { expect, test } from 'vitest'
 import { cleanQuestion, SupportPolicy } from '../src/core/support.ts'
 import type { Inbound } from '../src/core/persistence.ts'
 
 const question = (text: string): Inbound => ({ id: 'id', group: 'allowed', text, peer: 'sender', media: [], at: 0 })
+test('all-member access only authorizes scoped text replies from an enabled, paired group', () => {
+  const group = 'fixture-group-000001'
+  const profile = { group, bot: 'support', digest: '', interpreter: '' }
+  const standard = new SupportPolicy('.', profile)
+  const support = new SupportPolicy('.', { ...profile, allMemberGroups: [group] })
+  const data = emptyChannel()
+  data.qqSettings = { groupsEnabled: true, sandbox: false, members: {}, groups: {
+    [group]: { enabled: true, bot: profile.bot, members: {}, owner: 'owner', history: [] }
+  } }
+  const job: Job = { id: 'outbound', text: 'ok', files: [], author: 'guest', group, peer: group, next: 0,
+    replyId: 'incoming', phase: 'queued', thread: { mode: 'question', root: 'question', bot: profile.bot } }
+  expect(openSupport(data, group, support)).toBe(false)
+  data.peer = 'paired'
+  expect(qqRole(data, { group, peer: 'guest' })).toBeUndefined()
+  expect(permitsQQJob(data, job)).toBe(false)
+  expect(permitsQQJob(data, job, standard)).toBe(false)
+  expect(permitsQQJob(data, job, support)).toBe(true)
+  for (const change of [{ thread: undefined }, { replyId: undefined }, { peer: 'another' },
+    { proactive: true }, { files: ['private'] }]) {
+    expect(permitsQQJob(data, { ...job, ...change }, support)).toBe(false)
+  }
+  data.qqSettings.groups[group].membersOnly = true
+  expect(permitsQQJob(data, job, support)).toBe(false)
+})
+
 test('support strips identifiers, links and secrets before archival or inference', () => {
   const row = cleanQuestion(question('学生名是小星星，账号 13912345678，me@example.com，https://private.invalid token=fixture-test'))
   expect(row.text).toContain('已隐去')

@@ -7,7 +7,7 @@ import { downloadWeixin } from '../channels/weixin/media.ts'
 import { sendWeixinPart, weixinParts } from '../channels/weixin/send.ts'
 import { WeixinTransport } from '../channels/weixin/transport.ts'
 import { currentThread, resolveThread, threadKey } from '../channels/qq/threads.ts'
-import { groupFor, groupHistory, permitsQQJob, qqRole, qqSettings } from '../channels/qq/access.ts'
+import { groupFor, groupHistory, openSupport, permitsQQJob, qqRole, qqSettings } from '../channels/qq/access.ts'
 import { QQClient, QQApiError } from '../channels/qq/client.ts'
 import { OPEN_ID, QQTransport } from '../channels/qq/gateway.ts'
 import { downloadQQ } from '../channels/qq/media.ts'
@@ -53,7 +53,7 @@ export class ChannelRuntime {
         if (status === 'sent') this.lastSent = Date.now()
         else if (status) this.error(status === 'uncertain' ? 'delivery_uncertain' : 'delivery_failed')
         this.changed()
-      }, outboundDirectory(directory))
+      }, outboundDirectory(directory), () => this.support)
   }
 
   get data() { return this.store.read()[this.channel] }
@@ -154,7 +154,8 @@ export class ChannelRuntime {
   }
 
   private allowed(data: State[Channel], event: Inbound) {
-    return this.channel === 'qq' ? Boolean(qqRole(data, event)) : event.peer === data.peer
+    if (this.channel !== 'qq') return event.peer === data.peer
+    return Boolean(qqRole(data, event)) || openSupport(data, event.group, this.support)
   }
 
   private command(event: Inbound) {
@@ -247,7 +248,13 @@ export class ChannelRuntime {
       let received = false
       let backpressure = false
       for (const inbound of events) {
-        const event = this.support?.matches(inbound.group) ? cleanQuestion(inbound) : inbound
+        const scoped = this.support?.matches(inbound.group) ? this.support : undefined
+        if (scoped && inbound.group) {
+          const group = groupFor(data, inbound.group)
+          // Ignore ordinary traffic before archiving or prompting for authorization.
+          if (!group || group.bot !== scoped.profile.bot || !resolveThread(group, inbound)) continue
+        }
+        const event = scoped ? cleanQuestion(inbound) : inbound
         const pairCommand = this.channel === 'qq' && !event.group && event.text.startsWith('/pair ')
         if (pairCommand && challenge && event.text === `/pair ${challenge}` && !data.peer) {
           data.peer = event.peer
@@ -576,12 +583,12 @@ export class ChannelRuntime {
     if (!active?.qq) throw new Error('Channel stopped')
     try {
       const authorize = () => {
-        if (!permitsQQJob(this.data, job)) throw new Error('QQ destination refused')
+        if (!permitsQQJob(this.data, job, this.support)) throw new Error('QQ destination refused')
       }
       authorize()
       return await sendQQPart(active.qq, job, signal, () => this.store.update(state => {
         const data = state.qq
-        if (!permitsQQJob(data, job)) throw new Error('QQ destination refused')
+        if (!permitsQQJob(data, job, this.support)) throw new Error('QQ destination refused')
         const anchors = data.replies.filter(reply => reply.group === job.group &&
           (reply.peer ? reply.peer === (job.author ?? job.peer) : !job.author))
         return reserveReply(anchors, job.replyId)

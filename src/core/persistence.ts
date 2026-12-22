@@ -25,7 +25,7 @@ export type Job = {
 }
 export type Reply = { id: string; at: number; seq: number; peer?: string; group?: string; wireId?: string }
 export type GroupEntry = { id: string; peer: string; at: number; text: string; media: string[] }
-export type QQGroup = { mode?: GroupMode; links?: QQLink[]; bot: string; enabled: boolean; owner: string; members: Record<string, string>; history: GroupEntry[] }
+export type QQGroup = { membersOnly?: boolean; mode?: GroupMode; links?: QQLink[]; bot: string; enabled: boolean; owner: string; members: Record<string, string>; history: GroupEntry[] }
 export type QQSettings = {
   groupsEnabled: boolean
   groups: Record<string, QQGroup>
